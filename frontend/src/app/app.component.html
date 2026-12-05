@@ -1,0 +1,230 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand-lockup">
+      <div class="brand-mark"><span></span><span></span></div>
+      <div class="brand-name">ghostwallet<span>.</span></div>
+    </div>
+
+    <div class="workspace-label">WORKSPACE</div>
+    <nav class="main-nav" aria-label="Main navigation">
+      <button class="nav-item" [class.active]="view === 'discover'" (click)="navigate('discover')">
+        <span class="nav-icon">⌕</span><span>Discover</span>
+      </button>
+      <button class="nav-item" [class.active]="view === 'watches'" (click)="navigate('watches')">
+        <span class="nav-icon">◷</span><span>Price watch</span>
+        @if (activeWatches.length) { <span class="nav-count">{{ activeWatches.length }}</span> }
+      </button>
+      <button class="nav-item" [class.active]="view === 'purchases'" (click)="navigate('purchases')">
+        <span class="nav-icon">▤</span><span>My purchases</span>
+        @if (approvalQueue.length) { <span class="nav-count attention">{{ approvalQueue.length }}</span> }
+      </button>
+      <button class="nav-item" [class.active]="view === 'activity'" (click)="navigate('activity')">
+        <span class="nav-icon">◌</span><span>Activity</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <div class="wallet-card">
+        <div class="wallet-heading"><span class="wallet-dot"></span> GhostWallet</div>
+        <div class="wallet-state">Spending controls active</div>
+        <div class="wallet-limit">€500 <span>purchase limit</span></div>
+        <div class="wallet-progress"><span></span></div>
+        <div class="wallet-foot">Approval required above €200</div>
+      </div>
+      <div class="profile-row">
+        <div class="avatar">M</div>
+        <div class="profile-meta"><strong>Demo account</strong><span>Personal workspace</span></div>
+        <span class="profile-more">···</span>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main-area">
+    <header class="topbar">
+      <div class="breadcrumb"><span>GhostWallet</span><span class="crumb-separator">/</span><strong>{{ pageTitle }}</strong></div>
+      <div class="topbar-actions">
+        <div class="environment-pill"><span></span> Demo environment</div>
+        <button class="icon-button" aria-label="Activity" (click)="navigate('activity')">◌</button>
+      </div>
+    </header>
+
+    <div class="content-wrap">
+      @if (error) {
+        <div class="notice notice-error"><span>!</span><div>{{ error }}</div><button (click)="error = ''" aria-label="Dismiss">×</button></div>
+      }
+      @if (success) {
+        <div class="notice notice-success"><span>✓</span><div>{{ success }}</div><button (click)="success = ''" aria-label="Dismiss">×</button></div>
+      }
+
+      @if (view === 'discover') {
+        <section class="welcome-row">
+          <div>
+            <div class="eyebrow">A LITTLE MORE THOUGHTFUL</div>
+            <h1>What are you<br class="mobile-break"> looking for?</h1>
+            <p class="lead">Tell us what matters. We'll find the options worth your attention.</p>
+          </div>
+          <div class="welcome-orbit" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit-core">g<span>.</span></div><i class="orbit-spark spark-one">✳</i><i class="orbit-spark spark-two">·</i></div>
+        </section>
+
+        <section class="search-panel">
+          <form class="search-form" (ngSubmit)="search()">
+            <span class="search-symbol">⌕</span>
+            <input name="query" [(ngModel)]="query" [placeholder]="intent ? 'Tell me what to change…' : 'e.g. Noise-cancelling headphones under €200'" autocomplete="off">
+            <button type="submit" [disabled]="busy || !query.trim()">
+              @if (busy) { <span class="button-spinner"></span> } @else { <span>Find my match</span><span class="button-arrow">↗</span> }
+            </button>
+          </form>
+          <div class="search-bottom">
+            <span><span class="shield-icon">◇</span> Your budget stays in control</span>
+            @if (intent) {
+              <button class="text-action" (click)="startNewSearch()">Start a new search <span>↗</span></button>
+            } @else {
+              <span class="search-hint">Try a natural-language request</span>
+            }
+          </div>
+        </section>
+
+        @if (intent) {
+          <section class="intent-strip">
+            <div class="intent-copy"><span class="intent-indicator"></span><div><strong>{{ intent.assistant_message }}</strong><small>Intent updated · {{ intent.category || 'Category to clarify' }} @if (intent.max_price_cents) { · up to {{ money(intent.max_price_cents) }} }</small></div></div>
+            <div class="source-tag" [title]="aiSource">{{ aiSource === 'python_llm' ? 'AI assisted' : aiSource === 'python_stub' ? 'Python stub' : 'Fallback matching' }}</div>
+          </section>
+          <section class="results-section">
+            <div class="section-heading">
+              <div><div class="eyebrow">CURATED FOR YOUR REQUEST</div><h2>Your best matches <span class="result-count">{{ products.length }}</span></h2></div>
+              <div class="sort-caption">Ranked by fit, not just price</div>
+            </div>
+            @if (products.length) {
+              <div class="product-grid">
+                @for (product of products; track product.id; let i = $index) {
+                  <article class="product-card" [class.featured-card]="i === 0">
+                    <div class="product-visual" [class]="'product-visual tone-' + (i % 4)">
+                      <div class="visual-glow"></div><span class="product-glyph">{{ productIcon(product) }}</span>
+                      @if (i === 0) { <span class="match-ribbon">BEST MATCH</span> }
+                      <button class="save-button" title="Watch price" (click)="openWatch(product)">♡</button>
+                    </div>
+                    <div class="product-info">
+                      <div class="product-brand">{{ product.brand }} <span>·</span> {{ product.category }}</div>
+                      <h3>{{ product.name }}</h3>
+                      <p class="product-description">{{ product.description }}</p>
+                      <div class="product-meta"><span class="rating">★ {{ product.rating.toFixed(1) }}</span><span>{{ product.review_count | number }} reviews</span><span class="availability"><i></i>{{ availabilityLabel(product.availability) }}</span></div>
+                      <div class="match-line"><span class="match-meter"><i [style.width.%]="product.match_score || 0"></i></span><strong>{{ product.match_score || '—' }}% fit</strong></div>
+                      <div class="product-bottom"><div class="price-stack"><strong>{{ money(product.price_cents, product.currency) }}</strong><span>at {{ product.merchant }}</span></div><button class="view-button" (click)="openProduct(product)">View details <span>↗</span></button></div>
+                    </div>
+                  </article>
+                }
+              </div>
+            } @else {
+              <div class="empty-state"><div class="empty-icon">⌕</div><h3>No exact matches yet</h3><p>Try widening your budget or changing one of the requirements.</p><button class="secondary-button" (click)="startNewSearch()">Start over</button></div>
+            }
+          </section>
+        } @else {
+          <section class="suggestion-section">
+            <div class="section-heading compact-heading"><div><div class="eyebrow">A GOOD PLACE TO START</div><h2>Popular searches</h2></div></div>
+            <div class="suggestion-grid">
+              <button class="suggestion-card" (click)="refineWith('Find noise-cancelling headphones under €200')"><span class="suggestion-icon violet">◖))</span><span><strong>Headphones for focus</strong><small>Quiet moments, anywhere</small></span><i>↗</i></button>
+              <button class="suggestion-card" (click)="refineWith('Find a portable laptop for programming under €1,000')"><span class="suggestion-icon blue">▱</span><span><strong>A laptop that travels</strong><small>Lightweight and capable</small></span><i>↗</i></button>
+              <button class="suggestion-card" (click)="refineWith('Find a robot vacuum under €400 for pet hair')"><span class="suggestion-icon amber">◉</span><span><strong>A cleaner home</strong><small>Less work, more living</small></span><i>↗</i></button>
+            </div>
+          </section>
+          <section class="value-strip">
+            <div><span class="value-icon">◇</span><strong>Thoughtful matches</strong><small>Recommendations based on what you value.</small></div>
+            <div><span class="value-icon">⌁</span><strong>Spending guardrails</strong><small>Clear limits before money moves.</small></div>
+            <div><span class="value-icon">◷</span><strong>Price watch</strong><small>Wait for the right moment to buy.</small></div>
+          </section>
+        }
+      }
+
+      @if (view === 'watches') {
+        <section class="page-intro"><div class="eyebrow">BUY AT THE RIGHT MOMENT</div><h1>Price watch</h1><p>Keep an eye on products. We'll let you know when your target is reached.</p></section>
+        <div class="section-heading"><div><h2>Your watchlist <span class="result-count">{{ watches.length }}</span></h2></div><button class="secondary-button" (click)="navigate('discover')">Find something to watch <span>↗</span></button></div>
+        @if (watches.length) {
+          <div class="watch-list">
+            @for (watch of watches; track watch.id) {
+              <article class="watch-card">
+                <div class="watch-product-icon">◷</div>
+                <div class="watch-main"><strong>{{ watch.product_name }}</strong><span>Target {{ money(watch.target_price_cents, watch.currency) }} · {{ watch.status === 'triggered' ? 'Target reached' : 'Watching for a price drop' }}</span><div class="watch-progress"><i [style.width.%]="watchProgress(watch)"></i></div></div>
+                <div class="watch-current"><small>Current price</small><strong>{{ money(watch.current_price_cents, watch.currency) }}</strong></div>
+                <div class="watch-actions"><button class="mini-button" [disabled]="actionBusyId === watch.id || watch.status !== 'active'" (click)="checkWatch(watch)">Check now</button><button class="remove-button" title="Remove watch" (click)="removeWatch(watch)">×</button></div>
+                @if (watch.status === 'triggered') { <span class="status-pill status-green">Target reached</span> }
+              </article>
+            }
+          </div>
+        } @else {
+          <div class="empty-state"><div class="empty-icon">◷</div><h3>Nothing on your watchlist</h3><p>Save a product and set the price you'd be happy to pay.</p><button class="primary-button" (click)="navigate('discover')">Explore products <span>↗</span></button></div>
+        }
+        <div class="demo-note"><strong>Demo note</strong><span>Price checks compare against the seeded catalog price. This prototype does not yet poll live retailer prices in the background.</span></div>
+      }
+
+      @if (view === 'purchases') {
+        <section class="page-intro"><div class="eyebrow">YOUR MONEY, YOUR DECISIONS</div><h1>My purchases</h1><p>Review checkout activity and anything that needs your approval.</p></section>
+        @if (approvalQueue.length) {
+          <section class="approval-panel"><div class="approval-heading"><div><span class="approval-dot"></span><strong>Needs your approval</strong></div><span>{{ approvalQueue.length }} pending</span></div>
+            @for (purchase of approvalQueue; track purchase.id) {
+              <div class="approval-row"><div><strong>{{ purchase.product_name }}</strong><small>Above the €200 review threshold · {{ money(purchase.amount_cents, purchase.currency) }}</small></div><button class="primary-button" [disabled]="actionBusyId === purchase.id" (click)="approve(purchase)">Review & continue ↗</button></div>
+            }
+          </section>
+        }
+        <div class="section-heading"><div><h2>Order history</h2></div><button class="quiet-button" (click)="refreshPurchases()">↻ Refresh</button></div>
+        @if (purchases.length) {
+          <div class="table-card"><div class="purchase-table-head"><span>PRODUCT</span><span>DATE</span><span>AMOUNT</span><span>STATUS</span></div>
+            @for (purchase of purchases; track purchase.id) {
+              <div class="purchase-table-row"><div class="purchase-name"><span class="purchase-mini-icon">▣</span><div><strong>{{ purchase.product_name }}</strong><small>#{{ purchase.id }}</small></div></div><span class="table-date">{{ purchase.created_at | date:'mediumDate' }}</span><strong class="table-amount">{{ money(purchase.amount_cents, purchase.currency) }}</strong><span class="status-pill" [class.status-green]="purchase.status === 'paid'" [class.status-amber]="purchase.status === 'awaiting_approval'" [class.status-blue]="purchase.status === 'pending_payment'">{{ statusLabel(purchase.status) }}</span>
+                @if (purchase.checkout_url) { <a class="table-link" [href]="purchase.checkout_url" target="_blank" rel="noopener">Resume checkout ↗</a> }
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="empty-state"><div class="empty-icon">▤</div><h3>Your next good decision starts here</h3><p>Purchases and payment confirmations will appear here.</p><button class="primary-button" (click)="navigate('discover')">Discover products <span>↗</span></button></div>
+        }
+        <div class="demo-note"><strong>Payment status</strong><span>An order is marked paid only after the backend receives and verifies Stripe's checkout.session.completed webhook.</span></div>
+      }
+
+      @if (view === 'activity') {
+        <section class="page-intro"><div class="eyebrow">A CLEAR RECORD</div><h1>Activity</h1><p>Price alerts and payment updates, all in one place.</p></section>
+        @if (notifications.length) {
+          <div class="activity-list">
+            @for (item of notifications; track item.id) {
+              <article class="activity-item"><div class="activity-icon" [class.activity-purchase]="item.kind === 'purchase_paid'">{{ item.kind === 'purchase_paid' ? '✓' : '↘' }}</div><div class="activity-content"><strong>{{ item.title }}</strong><p>{{ item.body }}</p><small>{{ item.created_at | date:'medium' }}</small></div><span class="activity-unread" [class.hidden]="item.read"></span></article>
+            }
+          </div>
+        } @else {
+          <div class="empty-state"><div class="empty-icon">◌</div><h3>All quiet for now</h3><p>We'll show your price alerts and payment updates here.</p></div>
+        }
+      }
+
+      <footer class="app-footer"><span>GhostWallet <b>·</b> A more considered way to shop.</span><span>Prototype · Demo catalog</span></footer>
+    </div>
+  </main>
+</div>
+
+@if (selectedProduct) {
+  <div class="modal-backdrop" (click)="closeProduct()">
+    <section class="product-modal" role="dialog" aria-modal="true" aria-label="Product details" (click)="$event.stopPropagation()">
+      <button class="modal-close" aria-label="Close" (click)="closeProduct()">×</button>
+      <div class="modal-visual"><span>{{ productIcon(selectedProduct) }}</span><small>{{ selectedProduct.brand }}</small></div>
+      <div class="modal-body"><div class="eyebrow">PRODUCT OVERVIEW</div><h2>{{ selectedProduct.name }}</h2><p>{{ selectedProduct.description }}</p>
+        <div class="modal-price-row"><strong>{{ money(selectedProduct.price_cents, selectedProduct.currency) }}</strong><span>at {{ selectedProduct.merchant }}</span></div>
+        <div class="modal-score"><span>Match score</span><strong>{{ selectedProduct.match_score || '—' }}%</strong></div>
+        <div class="spec-list">@for (entry of (selectedProduct.specs | keyvalue); track entry.key) { <div><span>{{ entry.key }}</span><strong>{{ entry.value }}</strong></div> }</div>
+        @if (selectedProduct.pros?.length) { <div class="pros-list"><strong>Why it stands out</strong>@for (pro of (selectedProduct.pros ?? []); track pro) { <span>✓ {{ pro }}</span> }</div> }
+        <div class="modal-actions"><button class="secondary-button" (click)="openWatch(selectedProduct)">♡ Watch price</button><button class="primary-button" [disabled]="busy" (click)="buy(selectedProduct)">Continue to checkout <span>↗</span></button></div>
+        <small class="modal-disclaimer">Payment is handled by Stripe Checkout. GhostWallet does not store card details.</small>
+      </div>
+    </section>
+  </div>
+}
+
+@if (watchProduct) {
+  <div class="modal-backdrop" (click)="watchProduct = null">
+    <section class="watch-modal" role="dialog" aria-modal="true" aria-label="Set a price alert" (click)="$event.stopPropagation()">
+      <button class="modal-close" aria-label="Close" (click)="watchProduct = null">×</button>
+      <div class="eyebrow">PRICE WATCH</div><h2>Wait for the right price.</h2><p>{{ watchProduct.name }}</p>
+      <div class="current-price-line"><span>Current catalog price</span><strong>{{ money(watchProduct.price_cents, watchProduct.currency) }}</strong></div>
+      <label class="field-label" for="target-price">Notify me when the price reaches</label>
+      <div class="price-input-wrap"><span>€</span><input id="target-price" type="number" min="1" step="0.01" [(ngModel)]="watchTarget"></div>
+      <div class="watch-modal-note">We'll create an alert when the catalog price is at or below your target. Automatic purchases are disabled in this prototype.</div>
+      <button class="primary-button full-button" [disabled]="actionBusyId === watchProduct.id" (click)="createWatch()">Create price alert <span>↗</span></button>
+    </section>
+  </div>
+}

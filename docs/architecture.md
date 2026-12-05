@@ -1,0 +1,55 @@
+# GhostWallet MVP architecture
+
+## Services
+
+```text
+Angular browser (4200)
+        |
+        | REST / JSON
+        v
+Go API (8080) ------------------------> Stripe Checkout API
+  |      |                                    |
+  |      | HTTP / JSON                        | signed webhook
+  |      v                                    v
+  |   Python AI service (8000) <--------- Go webhook endpoint
+  |
+  v
+SQLite (products, intents, messages,
+purchases, price watches, notifications)
+```
+
+## Ownership boundaries
+
+**Go owns:** canonical product/catalog data, product IDs and prices, purchase intent state, conversation persistence, budget and policy enforcement, purchase records, approval state, Stripe Session creation, webhook signature verification, payment state and notifications.
+
+**Python owns:** natural-language interpretation proposals, extracting preference/constraint candidates, product ranking and explanations. Python receives products from Go and must only reference their supplied IDs. It does not own the database and has no Stripe credentials.
+
+**Angular owns:** presentation, user input and navigation. It calls Go only and never sends payment credentials to the application backend.
+
+## Purchase lifecycle
+
+- User picks a product and requests purchase.
+- Go loads the product and compares the authoritative catalog price to the demo policy.
+- Above €500: reject.
+- Above €200 and at or below €500: persist as `awaiting_approval`.
+- At or below €200: require a configured Stripe test secret, create a Checkout Session server-side, persist `pending_payment` and return the Checkout URL.
+- Approved purchase: Go creates its Checkout Session and changes it to `pending_payment`.
+- On `checkout.session.completed`, Go verifies `Stripe-Signature`, checks `metadata.purchase_id`, and changes the purchase to `paid`.
+
+The prototype does not consider a browser redirect proof of payment. Only a verified webhook changes the state to `paid`.
+
+## Price-watch lifecycle
+
+A watch contains a product ID, EUR target price and `notify` action. A manual check compares the stored catalog price to the target. When the target is reached, the watch becomes `triggered` and a notification is stored. The catalog is static in this MVP; no external merchant checks or background scheduler are active.
+
+## LLM integration
+
+The API client has a timeout and deterministic fallback. The Python service is replaceable behind `POST /api/v1/interpret` and `POST /api/v1/evaluate-products`. The schemas under `contracts/llm/` define the team boundary. Go normalizes and validates every proposal and keeps responsibility for purchase decisions.
+
+## Prototype security boundaries
+
+- Stripe test secret and webhook signing secret stay in `backend/.env`.
+- The backend checks the Stripe signature with a five-minute timestamp tolerance.
+- Purchase status is updated only after the verified Checkout completion event.
+- Automatic off-session purchases are disabled.
+- Authentication/authorization and per-user data isolation are not implemented. Do not expose this service publicly or use it for real payments.

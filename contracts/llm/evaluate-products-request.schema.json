@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ghostwallet.local/contracts/llm/evaluate-products-request.schema.json",
+  "title": "GhostWallet LLM product evaluation request",
+  "type": "object",
+  "required": ["contract_version", "operation", "request_id", "intent", "products"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "operation": {"const": "evaluate_products"},
+    "request_id": {"type": "string"},
+    "intent": {"type": "object"},
+    "products": {"type": "array", "items": {"type": "object", "required": ["id", "price_cents", "currency"]}}
+  }
+}

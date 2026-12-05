@@ -1,0 +1,180 @@
+openapi: 3.1.0
+info:
+  title: GhostWallet API
+  version: 0.1.0
+  description: Demo shopping workflow API. The Go service is authoritative for catalog data, purchase state, policies and payments.
+servers:
+  - url: http://localhost:8080/api/v1
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200': { description: Service is healthy }
+  /products:
+    get:
+      summary: Search demo catalog
+      parameters:
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: category
+          schema: { type: string }
+        - in: query
+          name: max_price_cents
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200': { description: Product list }
+  /products/{id}:
+    get:
+      summary: Get a product
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Product }
+        '404': { description: Not found }
+  /intents:
+    post:
+      summary: Create and interpret a purchase intent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, minLength: 1 }
+      responses:
+        '201': { description: Intent plus ranked catalog matches }
+  /intents/{id}/messages:
+    post:
+      summary: Refine an existing purchase intent
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string }
+      responses:
+        '200': { description: Updated intent and product matches }
+  /intents/{id}:
+    get:
+      summary: Get intent and conversation
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Intent }
+  /intents/{id}/products:
+    get:
+      summary: Get products for an intent
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Ranked products }
+  /purchases:
+    get:
+      summary: List purchases
+      responses:
+        '200': { description: Purchase history }
+    post:
+      summary: Authorize a purchase and create Stripe Checkout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id]
+              properties:
+                product_id: { type: string }
+                intent_id: { type: string }
+      responses:
+        '201': { description: Checkout ready }
+        '202': { description: Approval required }
+        '403': { description: Spending limit exceeded }
+        '503': { description: Stripe test key not configured }
+  /purchases/{id}/approve:
+    post:
+      summary: Approve a purchase awaiting review and create checkout
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Checkout created }
+  /price-watches:
+    get:
+      summary: List price watches
+      responses:
+        '200': { description: Price watch list }
+    post:
+      summary: Create a notification-only price watch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, target_price_cents]
+              properties:
+                product_id: { type: string }
+                target_price_cents: { type: integer, minimum: 1 }
+                action: { const: notify }
+      responses:
+        '201': { description: Price watch created }
+  /price-watches/{id}/check:
+    post:
+      summary: Manually check the seeded catalog price against a target
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Check result }
+  /price-watches/{id}:
+    delete:
+      summary: Delete a price watch
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+  /notifications:
+    get:
+      summary: List notifications
+      responses:
+        '200': { description: Notifications }
+  /policies:
+    get:
+      summary: Get demo spending policy
+      responses:
+        '200': { description: Spending limits }
+  /stripe/webhook:
+    post:
+      summary: Receive verified Stripe webhook events
+      description: Requires Stripe-Signature verification; checkout.session.completed changes purchase state to paid.
+      responses:
+        '200': { description: Event received }

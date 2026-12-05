@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ghostwallet.local/contracts/llm/evaluate-products-response.schema.json",
+  "title": "GhostWallet LLM product evaluation response",
+  "type": "object",
+  "required": ["recommendations", "best_match_product_id", "assistant_message"],
+  "properties": {
+    "engine": {"type": "string"},
+    "recommendations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["product_id", "score", "reason", "pros", "cons"],
+        "properties": {
+          "product_id": {"type": "string"},
+          "score": {"type": "integer", "minimum": 0, "maximum": 100},
+          "reason": {"type": "string"},
+          "pros": {"type": "array", "items": {"type": "string"}},
+          "cons": {"type": "array", "items": {"type": "string"}},
+          "hard_constraint_results": {"type": "object"}
+        }
+      }
+    },
+    "best_match_product_id": {"type": "string"},
+    "assistant_message": {"type": "string"}
+  }
+}

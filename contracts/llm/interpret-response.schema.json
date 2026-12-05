@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ghostwallet.local/contracts/llm/interpret-response.schema.json",
+  "title": "GhostWallet LLM interpret response",
+  "type": "object",
+  "required": ["status", "intent_proposal", "assistant_message"],
+  "properties": {
+    "engine": {"type": "string"},
+    "status": {"enum": ["ready_to_search", "needs_clarification", "ready_to_monitor", "no_action"]},
+    "intent_proposal": {
+      "type": "object",
+      "required": ["category", "keywords", "requirements", "max_price_cents", "currency"],
+      "properties": {
+        "category": {"type": "string"},
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "requirements": {"type": "array", "items": {"type": "string"}},
+        "brand": {"type": "string"},
+        "max_price_cents": {"type": "integer", "minimum": 0},
+        "currency": {"const": "EUR"}
+      }
+    },
+    "search_plan": {"type": ["object", "null"]},
+    "monitoring_plan": {"type": ["object", "null"]},
+    "clarification": {"type": ["object", "null"]},
+    "assistant_message": {"type": "string", "maxLength": 2000}
+  }
+}
