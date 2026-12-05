@@ -1,6 +1,9 @@
-* { box-sizing: border-box; }
-html, body { min-height: 100%; margin: 0; }
-body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f7f8f9; -webkit-font-smoothing: antialiased; }
-button, input { font: inherit; }
-button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #78a1be; outline-offset: 2px; }
-::selection { background: #dce8ee; color: #293d4b; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+:root { --font-body: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+* { box-sizing:border-box; }
+html,body { min-height:100%;margin:0; }
+body { font-family:var(--font-body);background:#f7f7f5;color:#171717;-webkit-font-smoothing:antialiased }
+body:has(.dark) { background:#111214 }
+button,input,select { font-family:var(--font-body) }
+button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid #2878f0;outline-offset:2px }
+::selection{background:#dce8ee;color:#171717}

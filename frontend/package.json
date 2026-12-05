@@ -1,11 +1,10 @@
 {
-  "name": "ghostwallet-frontend",
+  "name": "ghostwalllet-frontend",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "start": "ng serve --proxy-config proxy.conf.json",
-    "build": "ng build",
-    "test": "ng test"
+    "build": "ng build"
   },
   "dependencies": {
     "@angular/common": "^20.3.0",
@@ -19,7 +18,7 @@
   },
   "devDependencies": {
     "@angular/build": "^20.3.0",
-    "@angular/cli": "^20.3.0",
+    "@angular/cli": "^18.2.21",
     "@angular/compiler-cli": "^20.3.0",
     "typescript": "~5.9.2"
   }

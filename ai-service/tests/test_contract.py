@@ -1,16 +1,33 @@
 import unittest
 
-from app.main import evaluate_products, interpret
+from app.main import evaluate_products, interpret, parse_eur_cents
 
 
 class InterpretTests(unittest.TestCase):
     def test_extracts_headphones_category_and_budget(self):
-        result = interpret({"user_message": "Find noise-cancelling headphones under €200 with Bluetooth"})
+        result = interpret({"user_message": "Find noise-cancelling over-ear headphones under €200 with Bluetooth"})
         proposal = result["intent_proposal"]
         self.assertEqual(proposal["category"], "headphones")
         self.assertEqual(proposal["max_price_cents"], 20000)
         self.assertEqual(result["status"], "ready_to_search")
         self.assertIn("noise cancelling", proposal["requirements"])
+        self.assertIn("over-ear", proposal["requirements"])
+
+    def test_parses_european_and_us_price_formats(self):
+        cases = {
+            "1,000": 100000,
+            "1.000": 100000,
+            "200,50": 20050,
+            "1.000,50": 100050,
+            "1,000.50": 100050,
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_eur_cents(raw), expected)
+
+    def test_extracts_thousands_budget(self):
+        result = interpret({"user_message": "Find a portable laptop under €1,000"})
+        self.assertEqual(result["intent_proposal"]["max_price_cents"], 100000)
 
     def test_asks_for_category_when_missing(self):
         result = interpret({"user_message": "Find me something useful"})

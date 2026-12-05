@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,8 +55,25 @@ func (c *Client) Interpret(ctx context.Context, req InterpretRequest) (domain.In
 	if c.BaseURL == "" {
 		return fallbackInterpret(req), false
 	}
-	if err := c.post(ctx, "/api/v1/interpret", req, &out); err != nil || out.Status == "" {
+	if err := c.post(ctx, "/api/v1/interpret", req, &out); err != nil {
 		return fallbackInterpret(req), false
+	}
+	switch out.Status {
+	case "ready_to_search", "needs_clarification", "ready_to_monitor", "no_action":
+	default:
+		return fallbackInterpret(req), false
+	}
+	if out.IntentProposal.MaxPriceCents < 0 {
+		return fallbackInterpret(req), false
+	}
+	if out.IntentProposal.Currency == "" {
+		out.IntentProposal.Currency = "EUR"
+	}
+	if out.IntentProposal.Currency != "EUR" {
+		return fallbackInterpret(req), false
+	}
+	if out.Status == "ready_to_search" && out.IntentProposal.Category == "" {
+		out.Status = "needs_clarification"
 	}
 	return out, true
 }
@@ -68,6 +86,29 @@ func (c *Client) Evaluate(ctx context.Context, req EvaluateRequest) (EvaluateRes
 	if err := c.post(ctx, "/api/v1/evaluate-products", req, &out); err != nil || len(out.Recommendations) == 0 {
 		return fallbackEvaluate(req), false
 	}
+	allowed := make(map[string]bool, len(req.Products))
+	for _, product := range req.Products {
+		allowed[product.ID] = true
+	}
+	seen := make(map[string]bool, len(out.Recommendations))
+	valid := make([]domain.Recommendation, 0, len(out.Recommendations))
+	for _, item := range out.Recommendations {
+		if !allowed[item.ProductID] || seen[item.ProductID] {
+			continue
+		}
+		seen[item.ProductID] = true
+		if item.Score < 0 {
+			item.Score = 0
+		}
+		if item.Score > 100 {
+			item.Score = 100
+		}
+		valid = append(valid, item)
+	}
+	if len(valid) == 0 {
+		return fallbackEvaluate(req), false
+	}
+	out.Recommendations = valid
 	return out, true
 }
 
@@ -123,29 +164,13 @@ func fallbackInterpret(req InterpretRequest) domain.InterpretResponse {
 			proposal.Category = "coffee machines"
 		}
 	}
-	budgetRE := regexp.MustCompile(`(?i)(?:under|below|less than|max(?:imum)?|budget(?: of)?|€|eur\s*)(?:\s*€?\s*)(\d{2,5})(?:[,.](\d{1,2}))?`)
+	budgetRE := regexp.MustCompile(`(?i)(?:under|below|less than|no more than|not more than|at most|up to|max(?:imum)?|budget(?:\s+(?:of|to|at))?|€|eur)\s*€?\s*([\d.,]+)`)
 	if match := budgetRE.FindStringSubmatch(req.UserMessage); len(match) > 1 {
-		whole := int64(0)
-		for _, r := range match[1] {
-			if r >= '0' && r <= '9' {
-				whole = whole*10 + int64(r-'0')
-			}
-		}
-		proposal.MaxPriceCents = whole * 100
-		if len(match) > 2 && match[2] != "" {
-			decimal := match[2]
-			if len(decimal) == 1 {
-				decimal += "0"
-			}
-			d := int64(0)
-			for _, r := range decimal {
-				d = d*10 + int64(r-'0')
-			}
-			proposal.MaxPriceCents += d
-		}
+		proposal.MaxPriceCents = parseEuroCents(match[1])
 	}
 	for _, term := range []string{"noise cancelling", "wireless", "over-ear", "portable", "programming", "oled", "pet hair", "self emptying", "ergonomic", "automatic", "bluetooth"} {
-		if strings.Contains(normalizedMessage, term) {
+		normalizedTerm := strings.ReplaceAll(term, "-", " ")
+		if strings.Contains(normalizedMessage, normalizedTerm) {
 			proposal.Requirements = append(proposal.Requirements, term)
 		}
 	}
@@ -161,11 +186,15 @@ func fallbackInterpret(req InterpretRequest) domain.InterpretResponse {
 			proposal.Keywords = appendUnique(proposal.Keywords, w)
 		}
 	}
-	assistant := "I translated your request into product filters. The demo catalog is being searched."
+	assistant := "I translated your request into product filters."
 	if proposal.Category == "" {
 		assistant = "I couldn't identify a product category yet. Try headphones, laptops, robot vacuums, smartwatches or coffee machines."
 	}
-	return domain.InterpretResponse{Status: "ready_to_search", IntentProposal: proposal, AssistantMessage: assistant}
+	status := "ready_to_search"
+	if proposal.Category == "" {
+		status = "needs_clarification"
+	}
+	return domain.InterpretResponse{Status: status, IntentProposal: proposal, AssistantMessage: assistant}
 }
 
 func fallbackEvaluate(req EvaluateRequest) EvaluateResponse {
@@ -191,9 +220,9 @@ func fallbackEvaluate(req EvaluateRequest) EvaluateResponse {
 				cons = append(cons, "Above your stated budget")
 			}
 		}
-		text := strings.ToLower(p.Name + " " + p.Description + " " + strings.Join(p.Tags, " "))
+		text := strings.ReplaceAll(strings.ToLower(p.Name+" "+p.Description+" "+strings.Join(p.Tags, " ")), "-", " ")
 		for _, r := range req.Intent.Requirements {
-			if strings.Contains(text, strings.ToLower(r)) {
+			if strings.Contains(text, strings.ReplaceAll(strings.ToLower(r), "-", " ")) {
 				score += 4
 				pros = append(pros, "Matches: "+r)
 			} else {
@@ -244,4 +273,72 @@ func appendUnique(values []string, v string) []string {
 		}
 	}
 	return append(values, v)
+}
+
+// parseEuroCents accepts common European and US money formats. A single
+// three-digit group is treated as a thousands separator (1.000 / 1,000).
+func parseEuroCents(raw string) int64 {
+	value := strings.ReplaceAll(strings.TrimSpace(raw), " ", "")
+	if value == "" {
+		return 0
+	}
+	lastComma := strings.LastIndex(value, ",")
+	lastDot := strings.LastIndex(value, ".")
+	decimalSep := byte(0)
+	if lastComma >= 0 && lastDot >= 0 {
+		if lastComma > lastDot {
+			decimalSep = ','
+		} else {
+			decimalSep = '.'
+		}
+	} else if lastComma >= 0 || lastDot >= 0 {
+		idx := lastComma
+		sep := byte(',')
+		if lastDot >= 0 {
+			idx, sep = lastDot, '.'
+		}
+		trailing := len(value) - idx - 1
+		if trailing == 1 || trailing == 2 {
+			decimalSep = sep
+		}
+	}
+	normalized := strings.Builder{}
+	decimalSeen := false
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if ch == ',' || ch == '.' {
+			if ch == decimalSep && !decimalSeen {
+				normalized.WriteByte('.')
+				decimalSeen = true
+			}
+			continue
+		}
+		if ch < '0' || ch > '9' {
+			return 0
+		}
+		normalized.WriteByte(ch)
+	}
+	parts := strings.SplitN(normalized.String(), ".", 2)
+	whole, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || whole > (int64(^uint64(0)>>1))/100 {
+		return 0
+	}
+	cents := whole * 100
+	if len(parts) == 2 {
+		fraction := parts[1]
+		if len(fraction) > 2 {
+			return 0
+		}
+		if len(fraction) == 1 {
+			fraction += "0"
+		}
+		if fraction != "" {
+			value, parseErr := strconv.ParseInt(fraction, 10, 64)
+			if parseErr != nil {
+				return 0
+			}
+			cents += value
+		}
+	}
+	return cents
 }

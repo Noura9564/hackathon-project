@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ghostwallet.local/contracts/llm/evaluate-products-response.schema.json",
-  "title": "GhostWallet LLM product evaluation response",
+  "$id": "https://ghostwalllet.local/contracts/llm/evaluate-products-response.schema.json",
+  "title": "GhostWalllet LLM product evaluation response",
   "type": "object",
   "required": ["recommendations", "best_match_product_id", "assistant_message"],
   "properties": {

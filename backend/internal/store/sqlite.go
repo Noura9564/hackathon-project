@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"ghostwallet/backend/internal/domain"
@@ -24,16 +25,20 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("enable SQLite foreign keys: %w", err)
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("configure SQLite busy timeout: %w", err)
+	}
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping sqlite database: %w", err)
 	}
 	s := &Store{db: db}
 	if err := s.migrate(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := s.seedProducts(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -81,6 +86,24 @@ func (s *Store) migrate() error {
 			id TEXT PRIMARY KEY, event_type TEXT NOT NULL, entity_id TEXT NOT NULL,
 			payload_json TEXT NOT NULL, created_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS subscriptions (
+			user_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, status TEXT NOT NULL,
+			stripe_customer_id TEXT NOT NULL DEFAULT '', stripe_subscription_id TEXT NOT NULL DEFAULT '',
+			current_period_start TEXT NOT NULL DEFAULT '', current_period_end TEXT NOT NULL DEFAULT '',
+			cancel_at_period_end INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS ai_usage (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL,
+			request_id TEXT NOT NULL, operation TEXT NOT NULL, period_start TEXT NOT NULL,
+			created_at TEXT NOT NULL, UNIQUE(user_id, request_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+			event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, processed_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS purchase_fees (
+			purchase_id TEXT PRIMARY KEY, fee_cents INTEGER NOT NULL,
+			currency TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_products_category ON products(category)`,
 		`CREATE INDEX IF NOT EXISTS idx_purchases_created ON purchases(created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_watches_status ON price_watches(status)`,
@@ -90,55 +113,60 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("database migration failed: %w", err)
 		}
 	}
+	alterations := []string{
+		`ALTER TABLE products ADD COLUMN product_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE products ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE products ADD COLUMN fetched_at TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE purchases ADD COLUMN fee_cents INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE purchases ADD COLUMN fee_currency TEXT NOT NULL DEFAULT ''`,
+	}
+	for _, stmt := range alterations {
+		if _, err := s.db.Exec(stmt); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("database migration failed: %w", err)
+			}
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE products SET source='removed_unverifiable_seed' WHERE source=''`); err != nil {
+		return fmt.Errorf("mark unverifiable seeded catalog: %w", err)
+	}
 	return nil
 }
 
-func (s *Store) seedProducts() error {
-	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM products`).Scan(&count); err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-	products := demoProducts()
-	tx, err := s.db.Begin()
+func (s *Store) UpsertProduct(p domain.Product) error {
+	tags, err := json.Marshal(p.Tags)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	for _, p := range products {
-		tags, _ := json.Marshal(p.Tags)
-		specs, _ := json.Marshal(p.Specs)
-		_, err := tx.Exec(`INSERT INTO products(id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Name, p.Brand, p.Category, p.Description, p.PriceCents, p.Currency, p.Merchant, p.Availability, p.Rating, p.ReviewCount, string(tags), string(specs))
-		if err != nil {
-			return fmt.Errorf("seed product %s: %w", p.ID, err)
-		}
+	specs, err := json.Marshal(p.Specs)
+	if err != nil {
+		return err
 	}
-	return tx.Commit()
-}
-
-func demoProducts() []domain.Product {
-	return []domain.Product{
-		{ID: "p-head-001", Name: "QuietComfort Ultra Headphones", Brand: "Bose", Category: "headphones", Description: "Premium over-ear headphones with adaptive noise cancellation and immersive audio.", PriceCents: 37900, Currency: "EUR", Merchant: "Audio House", Availability: "in_stock", Rating: 4.7, ReviewCount: 1842, Tags: []string{"noise cancelling", "wireless", "over-ear", "travel", "bluetooth"}, Specs: map[string]string{"Battery": "Up to 24 hours", "Connectivity": "Bluetooth 5.3", "Weight": "250 g"}},
-		{ID: "p-head-002", Name: "WH-1000XM5 Wireless Headphones", Brand: "Sony", Category: "headphones", Description: "Comfortable wireless headphones with excellent noise cancellation and long battery life.", PriceCents: 28900, Currency: "EUR", Merchant: "Tech Market", Availability: "in_stock", Rating: 4.8, ReviewCount: 2310, Tags: []string{"noise cancelling", "wireless", "over-ear", "travel", "bluetooth"}, Specs: map[string]string{"Battery": "Up to 30 hours", "Connectivity": "Bluetooth 5.2", "Weight": "250 g"}},
-		{ID: "p-head-003", Name: "AirPods Pro (2nd generation)", Brand: "Apple", Category: "headphones", Description: "Compact wireless earbuds with active noise cancellation and seamless Apple integration.", PriceCents: 22900, Currency: "EUR", Merchant: "Digital Corner", Availability: "in_stock", Rating: 4.6, ReviewCount: 3105, Tags: []string{"noise cancelling", "wireless", "earbuds", "bluetooth", "portable"}, Specs: map[string]string{"Battery": "Up to 6 hours", "Connectivity": "Bluetooth", "Water resistance": "IPX4"}},
-		{ID: "p-head-004", Name: "Tune 770NC", Brand: "JBL", Category: "headphones", Description: "Affordable over-ear headphones with adaptive noise cancelling and foldable design.", PriceCents: 8999, Currency: "EUR", Merchant: "Sound & Co.", Availability: "in_stock", Rating: 4.4, ReviewCount: 876, Tags: []string{"noise cancelling", "wireless", "over-ear", "budget", "bluetooth"}, Specs: map[string]string{"Battery": "Up to 70 hours", "Connectivity": "Bluetooth 5.3", "Weight": "232 g"}},
-		{ID: "p-laptop-001", Name: "MacBook Air 13-inch M4", Brand: "Apple", Category: "laptops", Description: "Thin and light laptop with Apple M4 performance and all-day battery life.", PriceCents: 119900, Currency: "EUR", Merchant: "Digital Corner", Availability: "in_stock", Rating: 4.8, ReviewCount: 945, Tags: []string{"laptop", "portable", "programming", "battery", "macos"}, Specs: map[string]string{"Processor": "Apple M4", "Memory": "16 GB", "Storage": "256 GB SSD"}},
-		{ID: "p-laptop-002", Name: "ThinkPad E14 Gen 6", Brand: "Lenovo", Category: "laptops", Description: "Business laptop with a durable chassis, comfortable keyboard and upgradeable memory.", PriceCents: 89900, Currency: "EUR", Merchant: "Office Tech", Availability: "in_stock", Rating: 4.5, ReviewCount: 422, Tags: []string{"laptop", "business", "programming", "windows", "durable"}, Specs: map[string]string{"Processor": "Intel Core Ultra 5", "Memory": "16 GB", "Storage": "512 GB SSD"}},
-		{ID: "p-laptop-003", Name: "Zenbook 14 OLED", Brand: "ASUS", Category: "laptops", Description: "Compact laptop with a vivid OLED display and modern Intel processor.", PriceCents: 99900, Currency: "EUR", Merchant: "Tech Market", Availability: "limited", Rating: 4.6, ReviewCount: 618, Tags: []string{"laptop", "portable", "oled", "programming", "windows"}, Specs: map[string]string{"Processor": "Intel Core Ultra 7", "Memory": "16 GB", "Storage": "1 TB SSD"}},
-		{ID: "p-vac-001", Name: "Roborock Q8 Max+", Brand: "Roborock", Category: "robot vacuums", Description: "Robot vacuum with auto-empty dock, LiDAR navigation and strong suction.", PriceCents: 39900, Currency: "EUR", Merchant: "Home Lab", Availability: "in_stock", Rating: 4.6, ReviewCount: 722, Tags: []string{"robot vacuum", "mapping", "pet hair", "self emptying", "mopping"}, Specs: map[string]string{"Suction": "5,500 Pa", "Navigation": "PreciSense LiDAR", "Dock": "Auto-empty"}},
-		{ID: "p-vac-002", Name: "Roomba Combo Essential", Brand: "iRobot", Category: "robot vacuums", Description: "Simple robot vacuum and mop for everyday cleaning.", PriceCents: 19900, Currency: "EUR", Merchant: "Home Lab", Availability: "in_stock", Rating: 4.2, ReviewCount: 518, Tags: []string{"robot vacuum", "mopping", "compact", "budget"}, Specs: map[string]string{"Cleaning": "Vacuum and mop", "Navigation": "Smart mapping", "Runtime": "120 minutes"}},
-		{ID: "p-watch-001", Name: "Galaxy Watch7 44mm", Brand: "Samsung", Category: "smartwatches", Description: "Everyday smartwatch with fitness tracking, health insights and bright display.", PriceCents: 23900, Currency: "EUR", Merchant: "Tech Market", Availability: "in_stock", Rating: 4.5, ReviewCount: 1032, Tags: []string{"smartwatch", "fitness", "android", "gps"}, Specs: map[string]string{"Display": "1.5-inch AMOLED", "Water resistance": "5 ATM", "Compatibility": "Android"}},
-		{ID: "p-watch-002", Name: "Apple Watch SE", Brand: "Apple", Category: "smartwatches", Description: "Essential Apple Watch features for activity, notifications and safety.", PriceCents: 24900, Currency: "EUR", Merchant: "Digital Corner", Availability: "in_stock", Rating: 4.6, ReviewCount: 1291, Tags: []string{"smartwatch", "fitness", "ios", "gps"}, Specs: map[string]string{"Display": "Retina OLED", "Water resistance": "50 metres", "Compatibility": "iPhone"}},
-		{ID: "p-mouse-001", Name: "MX Master 3S", Brand: "Logitech", Category: "computer accessories", Description: "Ergonomic wireless mouse with precise tracking and quiet clicks.", PriceCents: 8999, Currency: "EUR", Merchant: "Office Tech", Availability: "in_stock", Rating: 4.7, ReviewCount: 2022, Tags: []string{"mouse", "wireless", "ergonomic", "productivity", "bluetooth"}, Specs: map[string]string{"DPI": "8,000", "Battery": "Up to 70 days", "Connectivity": "Bluetooth / USB receiver"}},
-		{ID: "p-coffee-001", Name: "Magnifica Evo", Brand: "De’Longhi", Category: "coffee machines", Description: "Automatic espresso machine with one-touch coffee drinks.", PriceCents: 44900, Currency: "EUR", Merchant: "Home Lab", Availability: "in_stock", Rating: 4.4, ReviewCount: 690, Tags: []string{"coffee", "espresso", "automatic", "home"}, Specs: map[string]string{"Pressure": "15 bar", "Drinks": "7 one-touch recipes", "Milk": "Manual frother"}},
+	fetchedAt := p.FetchedAt
+	if fetchedAt.IsZero() {
+		fetchedAt = time.Now().UTC()
 	}
+	_, err = s.db.Exec(`INSERT INTO products(
+		id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json,
+		product_url,image_url,source,fetched_at
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	ON CONFLICT(id) DO UPDATE SET
+		name=excluded.name,brand=excluded.brand,category=excluded.category,description=excluded.description,
+		price_cents=excluded.price_cents,currency=excluded.currency,merchant=excluded.merchant,
+		availability=excluded.availability,rating=excluded.rating,review_count=excluded.review_count,
+		tags_json=excluded.tags_json,specs_json=excluded.specs_json,product_url=excluded.product_url,
+		image_url=excluded.image_url,source=excluded.source,fetched_at=excluded.fetched_at`,
+		p.ID, p.Name, p.Brand, p.Category, p.Description, p.PriceCents, p.Currency, p.Merchant, p.Availability,
+		p.Rating, p.ReviewCount, string(tags), string(specs), p.ProductURL, p.ImageURL, p.Source, stamp(fetchedAt))
+	return err
 }
 
 func (s *Store) ListProducts() ([]domain.Product, error) {
-	rows, err := s.db.Query(`SELECT id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json FROM products ORDER BY category,name`)
+	rows, err := s.db.Query(`SELECT id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json,
+		product_url,image_url,source,fetched_at FROM products
+		WHERE source<>'' AND source<> 'removed_unverifiable_seed'
+		ORDER BY category,name`)
 	if err != nil {
 		return nil, err
 	}
@@ -147,11 +175,14 @@ func (s *Store) ListProducts() ([]domain.Product, error) {
 	for rows.Next() {
 		var p domain.Product
 		var tags, specs string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Brand, &p.Category, &p.Description, &p.PriceCents, &p.Currency, &p.Merchant, &p.Availability, &p.Rating, &p.ReviewCount, &tags, &specs); err != nil {
+		var fetchedAt string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Brand, &p.Category, &p.Description, &p.PriceCents, &p.Currency, &p.Merchant, &p.Availability, &p.Rating, &p.ReviewCount, &tags, &specs,
+			&p.ProductURL, &p.ImageURL, &p.Source, &fetchedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(tags), &p.Tags)
 		_ = json.Unmarshal([]byte(specs), &p.Specs)
+		p.FetchedAt = parseStamp(fetchedAt)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -159,13 +190,16 @@ func (s *Store) ListProducts() ([]domain.Product, error) {
 
 func (s *Store) GetProduct(id string) (domain.Product, error) {
 	var p domain.Product
-	var tags, specs string
-	err := s.db.QueryRow(`SELECT id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json FROM products WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Brand, &p.Category, &p.Description, &p.PriceCents, &p.Currency, &p.Merchant, &p.Availability, &p.Rating, &p.ReviewCount, &tags, &specs)
+	var tags, specs, fetchedAt string
+	err := s.db.QueryRow(`SELECT id,name,brand,category,description,price_cents,currency,merchant,availability,rating,review_count,tags_json,specs_json,
+		product_url,image_url,source,fetched_at FROM products WHERE id=? AND source<>'' AND source<> 'removed_unverifiable_seed'`, id).Scan(&p.ID, &p.Name, &p.Brand, &p.Category, &p.Description, &p.PriceCents, &p.Currency, &p.Merchant, &p.Availability, &p.Rating, &p.ReviewCount, &tags, &specs,
+		&p.ProductURL, &p.ImageURL, &p.Source, &fetchedAt)
 	if err != nil {
 		return p, err
 	}
 	_ = json.Unmarshal([]byte(tags), &p.Tags)
 	_ = json.Unmarshal([]byte(specs), &p.Specs)
+	p.FetchedAt = parseStamp(fetchedAt)
 	return p, nil
 }
 
@@ -198,7 +232,7 @@ func (s *Store) AddIntentMessage(v domain.IntentMessage) error {
 }
 
 func (s *Store) GetIntentMessages(intentID string) ([]domain.IntentMessage, error) {
-	rows, err := s.db.Query(`SELECT id,intent_id,role,content,created_at FROM intent_messages WHERE intent_id=? ORDER BY created_at`, intentID)
+	rows, err := s.db.Query(`SELECT id,intent_id,role,content,created_at FROM intent_messages WHERE intent_id=? ORDER BY created_at,rowid`, intentID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +274,36 @@ func (s *Store) GetPurchase(id string) (domain.Purchase, error) {
 func (s *Store) UpdatePurchase(v domain.Purchase) error {
 	_, err := s.db.Exec(`UPDATE purchases SET status=?,stripe_checkout_session=?,checkout_url=?,updated_at=? WHERE id=?`, v.Status, v.StripeCheckoutSession, v.CheckoutURL, stamp(v.UpdatedAt), v.ID)
 	return err
+}
+
+func (s *Store) MarkPurchasePaid(id, sessionID string, amountCents int64, currency string, feeCents int64, at time.Time) (domain.Purchase, bool, error) {
+	purchaseBefore, err := s.GetPurchase(id)
+	if err != nil {
+		return domain.Purchase{}, false, err
+	}
+	expectedAmount := purchaseBefore.AmountCents + feeCents
+	if amountCents != expectedAmount {
+		return domain.Purchase{}, false, fmt.Errorf("Stripe amount mismatch")
+	}
+	result, err := s.db.Exec(`UPDATE purchases SET status='paid',updated_at=?
+		WHERE id=? AND stripe_checkout_session=? AND status='pending_payment'
+		AND amount_cents=? AND LOWER(currency)=LOWER(?)`, stamp(at), id, sessionID, purchaseBefore.AmountCents, currency)
+	if err != nil {
+		return domain.Purchase{}, false, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil || rows == 0 {
+		return domain.Purchase{}, false, err
+	}
+	_, _ = s.db.Exec(`UPDATE purchases SET fee_cents=?,fee_currency=? WHERE id=?`, feeCents, currency, id)
+	if feeCents > 0 {
+		_, _ = s.RecordPurchaseFee(id, feeCents, currency, at)
+	}
+	purchase, err := s.GetPurchase(id)
+	if err != nil {
+		return domain.Purchase{}, false, err
+	}
+	return purchase, true, nil
 }
 
 func (s *Store) ListPurchases() ([]domain.Purchase, error) {
@@ -307,19 +371,41 @@ func (s *Store) ListPriceWatches() ([]domain.PriceWatch, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) TriggerPriceWatch(id string, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE price_watches SET status='triggered',triggered_at=? WHERE id=? AND status='active'`, stamp(at), id)
-	return err
+func (s *Store) TriggerPriceWatch(id string, at time.Time) (bool, error) {
+	result, err := s.db.Exec(`UPDATE price_watches SET status='triggered',triggered_at=? WHERE id=? AND status='active'`, stamp(at), id)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
 }
-func (s *Store) DeletePriceWatch(id string) error {
-	_, err := s.db.Exec(`DELETE FROM price_watches WHERE id=?`, id)
-	return err
+func (s *Store) CountPriceWatches() (int, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM price_watches WHERE status='active'`).Scan(&count)
+	return count, err
+}
+func (s *Store) DeletePriceWatch(id string) (bool, error) {
+	result, err := s.db.Exec(`DELETE FROM price_watches WHERE id=?`, id)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
 }
 
 func (s *Store) AddNotification(v domain.Notification) error {
 	_, err := s.db.Exec(`INSERT INTO notifications(id,title,body,kind,is_read,created_at) VALUES(?,?,?,?,?,?)`, v.ID, v.Title, v.Body, v.Kind, boolInt(v.Read), stamp(v.CreatedAt))
 	return err
 }
+func (s *Store) MarkNotificationRead(id string) (bool, error) {
+	result, err := s.db.Exec(`UPDATE notifications SET is_read=1 WHERE id=?`, id)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
+}
+
 func (s *Store) ListNotifications() ([]domain.Notification, error) {
 	rows, err := s.db.Query(`SELECT id,title,body,kind,is_read,created_at FROM notifications ORDER BY created_at DESC LIMIT 100`)
 	if err != nil {
@@ -339,6 +425,96 @@ func (s *Store) ListNotifications() ([]domain.Notification, error) {
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) GetSubscription(userID string) (domain.Subscription, error) {
+	var v domain.Subscription
+	var periodStart, periodEnd, updated string
+	err := s.db.QueryRow(`SELECT user_id,plan_id,status,stripe_customer_id,stripe_subscription_id,
+		current_period_start,current_period_end,cancel_at_period_end,updated_at
+		FROM subscriptions WHERE user_id=?`, userID).Scan(
+		&v.UserID, &v.PlanID, &v.Status, &v.StripeCustomerID, &v.StripeSubscriptionID,
+		&periodStart, &periodEnd, &v.CancelAtPeriodEnd, &updated)
+	if err == nil {
+		v.CurrentPeriodStart = parseStamp(periodStart)
+		v.CurrentPeriodEnd = parseStamp(periodEnd)
+		v.UpdatedAt = parseStamp(updated)
+	}
+	return v, err
+}
+
+func (s *Store) UpsertSubscription(v domain.Subscription) error {
+	_, err := s.db.Exec(`INSERT INTO subscriptions(
+		user_id,plan_id,status,stripe_customer_id,stripe_subscription_id,current_period_start,current_period_end,cancel_at_period_end,updated_at
+	) VALUES(?,?,?,?,?,?,?,?,?)
+	ON CONFLICT(user_id) DO UPDATE SET plan_id=excluded.plan_id,status=excluded.status,
+		stripe_customer_id=excluded.stripe_customer_id,stripe_subscription_id=excluded.stripe_subscription_id,
+		current_period_start=excluded.current_period_start,current_period_end=excluded.current_period_end,
+		cancel_at_period_end=excluded.cancel_at_period_end,updated_at=excluded.updated_at`,
+		v.UserID, v.PlanID, v.Status, v.StripeCustomerID, v.StripeSubscriptionID,
+		stampOptional(v.CurrentPeriodStart), stampOptional(v.CurrentPeriodEnd), boolInt(v.CancelAtPeriodEnd), stamp(v.UpdatedAt))
+	return err
+}
+
+func (s *Store) GetSubscriptionByStripeID(subscriptionID string) (domain.Subscription, error) {
+	var v domain.Subscription
+	var periodStart, periodEnd, updated string
+	err := s.db.QueryRow(`SELECT user_id,plan_id,status,stripe_customer_id,stripe_subscription_id,
+		current_period_start,current_period_end,cancel_at_period_end,updated_at
+		FROM subscriptions WHERE stripe_subscription_id=?`, subscriptionID).Scan(
+		&v.UserID, &v.PlanID, &v.Status, &v.StripeCustomerID, &v.StripeSubscriptionID,
+		&periodStart, &periodEnd, &v.CancelAtPeriodEnd, &updated)
+	if err == nil {
+		v.CurrentPeriodStart = parseStamp(periodStart)
+		v.CurrentPeriodEnd = parseStamp(periodEnd)
+		v.UpdatedAt = parseStamp(updated)
+	}
+	return v, err
+}
+
+func (s *Store) HasWebhookEvent(eventID string) (bool, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM stripe_webhook_events WHERE event_id=?`, eventID).Scan(&count)
+	return count > 0, err
+}
+
+func (s *Store) RecordWebhookEvent(eventID, eventType string, at time.Time) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO stripe_webhook_events(event_id,event_type,processed_at) VALUES(?,?,?)`,
+		eventID, eventType, stamp(at))
+	return err
+}
+
+func (s *Store) CountAIUsage(userID, periodStart string) (int, error) {
+	var count int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ai_usage WHERE user_id=? AND period_start=?`, userID, periodStart).Scan(&count)
+	return count, err
+}
+
+func (s *Store) ConsumeAIUsage(userID, requestID, operation, periodStart string, at time.Time) (bool, error) {
+	result, err := s.db.Exec(`INSERT OR IGNORE INTO ai_usage(user_id,request_id,operation,period_start,created_at) VALUES(?,?,?,?,?)`,
+		userID, requestID, operation, periodStart, stamp(at))
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
+}
+
+func (s *Store) RecordPurchaseFee(purchaseID string, feeCents int64, currency string, at time.Time) (bool, error) {
+	result, err := s.db.Exec(`INSERT OR IGNORE INTO purchase_fees(purchase_id,fee_cents,currency,status,created_at) VALUES(?,?,?,?,?)`,
+		purchaseID, feeCents, currency, "charged", stamp(at))
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
+}
+
+func stampOptional(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return stamp(t)
 }
 
 func stamp(t time.Time) string {

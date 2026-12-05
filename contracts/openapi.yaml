@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: GhostWallet API
+  title: GhostWalllet API
   version: 0.1.0
   description: Demo shopping workflow API. The Go service is authoritative for catalog data, purchase state, policies and payments.
 servers:
@@ -167,6 +167,17 @@ paths:
       summary: List notifications
       responses:
         '200': { description: Notifications }
+  /notifications/{id}/read:
+    post:
+      summary: Mark a notification as read
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Notification marked read }
+        '404': { description: Notification not found }
   /policies:
     get:
       summary: Get demo spending policy

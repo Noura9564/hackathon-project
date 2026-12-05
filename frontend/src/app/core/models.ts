@@ -12,6 +12,10 @@ export interface Product {
   review_count: number;
   tags: string[];
   specs: Record<string, string>;
+  product_url?: string;
+  image_url?: string;
+  source?: string;
+  fetched_at?: string;
   match_score?: number;
   match_reason?: string;
   pros?: string[];
@@ -77,4 +81,23 @@ export interface IntentResult {
   products: Product[];
   assistant_message: string;
   ai_source: string;
+}
+
+export interface BillingPlan {
+  id: string;
+  name: string;
+  description: string;
+  price_cents: number;
+  currency: string;
+  interval: string;
+  most_popular?: boolean;
+  ai_shopping_assistant: string;
+  features: Record<string, string | number | boolean>;
+}
+
+export interface Subscription {
+  plan_id: string;
+  status: string;
+  cancel_at_period_end: boolean;
+  current_period_end?: string;
 }

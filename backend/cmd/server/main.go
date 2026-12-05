@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os/signal"
 	"syscall"
@@ -26,7 +27,7 @@ func main() {
 	ai := llm.New(cfg.LLMServiceURL)
 	api := httpapi.New(cfg, db, ai)
 	server := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              net.JoinHostPort(cfg.Host, cfg.Port),
 		Handler:           api.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -37,7 +38,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
-		log.Printf("GhostWallet API listening on http://localhost:%s", cfg.Port)
+		log.Printf("GhostWalllet API listening on http://%s", net.JoinHostPort(cfg.Host, cfg.Port))
 		log.Printf("SQLite database: %s", cfg.DatabasePath)
 		log.Printf("Python LLM service: %s", cfg.LLMServiceURL)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

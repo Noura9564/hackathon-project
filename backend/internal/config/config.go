@@ -8,11 +8,18 @@ import (
 )
 
 type Config struct {
+	Host                string
 	Port                string
 	DatabasePath        string
 	LLMServiceURL       string
+	ProductProvider     string
+	SerpAPIKey          string
+	ProductCountry      string
+	ProductLocale       string
 	StripeSecretKey     string
 	StripeWebhookSecret string
+	StripePricePlus     string
+	StripePricePro      string
 	FrontendURL         string
 	MaxBodyBytes        int64
 }
@@ -20,11 +27,18 @@ type Config struct {
 func Load() Config {
 	loadDotEnv()
 	return Config{
+		Host:                env("SERVER_HOST", "127.0.0.1"),
 		Port:                env("SERVER_PORT", "8080"),
-		DatabasePath:        env("DATABASE_PATH", "./data/ghostwallet.db"),
-		LLMServiceURL:       strings.TrimRight(env("LLM_SERVICE_URL", "http://localhost:8000"), "/"),
+		DatabasePath:        env("DATABASE_PATH", "./data/ghostwalllet.db"),
+		LLMServiceURL:       strings.TrimRight(env("LLM_SERVICE_URL", "http://127.0.0.1:8000"), "/"),
+		ProductProvider:     strings.ToLower(env("PRODUCT_PROVIDER", "serpapi")),
+		SerpAPIKey:          os.Getenv("SERPAPI_API_KEY"),
+		ProductCountry:      env("PRODUCT_COUNTRY", "it"),
+		ProductLocale:       env("PRODUCT_LOCALE", "it"),
 		StripeSecretKey:     os.Getenv("STRIPE_SECRET_KEY"),
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		StripePricePlus:     os.Getenv("STRIPE_PRICE_PLUS"),
+		StripePricePro:      os.Getenv("STRIPE_PRICE_PRO"),
 		FrontendURL:         strings.TrimRight(env("FRONTEND_URL", "http://localhost:4200"), "/"),
 		MaxBodyBytes:        envInt64("MAX_BODY_BYTES", 1<<20),
 	}

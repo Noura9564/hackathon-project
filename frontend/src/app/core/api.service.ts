@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import {
   IntentResult, NotificationItem, Policy, PriceWatch, Product, Purchase, PurchaseIntent,
+  BillingPlan, Subscription,
 } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -58,11 +59,31 @@ export class ApiService {
     return this.http.get<{ notifications: NotificationItem[] }>(`${this.base}/notifications`);
   }
 
+  markNotificationRead(id: string): Observable<void> {
+    return this.http.post<void>(`${this.base}/notifications/${id}/read`, {});
+  }
+
   getPolicy(): Observable<Policy> {
     return this.http.get<Policy>(`${this.base}/policies`);
   }
 
   getIntent(id: string): Observable<{ intent: PurchaseIntent; messages: Array<{ role: string; content: string }> }> {
     return this.http.get<{ intent: PurchaseIntent; messages: Array<{ role: string; content: string }> }>(`${this.base}/intents/${id}`);
+  }
+
+  getBillingPlans(): Observable<{ plans: BillingPlan[] }> {
+    return this.http.get<{ plans: BillingPlan[] }>(`${this.base}/billing/plans`);
+  }
+
+  getSubscription(): Observable<Subscription> {
+    return this.http.get<Subscription>(`${this.base}/billing/subscription`);
+  }
+
+  checkoutSubscription(planId: string): Observable<{ checkout_url: string }> {
+    return this.http.post<{ checkout_url: string }>(`${this.base}/billing/checkout`, { plan_id: planId });
+  }
+
+  openBillingPortal(): Observable<{ portal_url: string }> {
+    return this.http.post<{ portal_url: string }>(`${this.base}/billing/portal`, {});
   }
 }

@@ -16,6 +16,10 @@ type Product struct {
 	ReviewCount  int               `json:"review_count"`
 	Tags         []string          `json:"tags"`
 	Specs        map[string]string `json:"specs"`
+	ProductURL   string            `json:"product_url,omitempty"`
+	ImageURL     string            `json:"image_url,omitempty"`
+	Source       string            `json:"source,omitempty"`
+	FetchedAt    time.Time         `json:"fetched_at,omitempty"`
 }
 
 type Intent struct {
@@ -51,6 +55,8 @@ type Purchase struct {
 	Status                string    `json:"status"`
 	StripeCheckoutSession string    `json:"stripe_checkout_session,omitempty"`
 	CheckoutURL           string    `json:"checkout_url,omitempty"`
+	FeeCents              int64     `json:"fee_cents,omitempty"`
+	FeeCurrency           string    `json:"fee_currency,omitempty"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }
@@ -82,6 +88,25 @@ type Policy struct {
 	MaxPurchaseCents           int64  `json:"max_purchase_cents"`
 	ApprovalRequiredAboveCents int64  `json:"approval_required_above_cents"`
 	AutomaticPurchasesEnabled  bool   `json:"automatic_purchases_enabled"`
+}
+
+type Subscription struct {
+	UserID               string    `json:"-"`
+	PlanID               string    `json:"plan_id"`
+	Status               string    `json:"status"`
+	StripeCustomerID     string    `json:"-"`
+	StripeSubscriptionID string    `json:"-"`
+	CurrentPeriodStart   time.Time `json:"current_period_start,omitempty"`
+	CurrentPeriodEnd     time.Time `json:"current_period_end,omitempty"`
+	CancelAtPeriodEnd    bool      `json:"cancel_at_period_end"`
+	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+}
+
+type Usage struct {
+	PeriodStart string `json:"period_start"`
+	PeriodEnd   string `json:"period_end"`
+	Used        int    `json:"used"`
+	Limit       int    `json:"limit"`
 }
 
 type IntentProposal struct {

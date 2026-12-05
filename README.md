@@ -1,178 +1,226 @@
-# GhostWallet — MVP starter
+# GhostWalllet — AI shopping MVP
 
-GhostWallet is a prototype AI shopping assistant with a backend-owned financial authorization layer. This repository is organized as one project with three applications and shared contracts:
+GhostWalllet is a hackathon prototype for product discovery, conversational refinement, spending controls, Stripe test checkout and price alerts. It is a single repository with three independently runnable services and shared contracts.
 
-- **Angular** (`frontend/`): the shopping UI.
-- **Go** (`backend/`): the authoritative API, catalog, intent lifecycle, spending policy, purchase state, price watches and Stripe integration.
-- **Python** (`ai-service/`): the AI contract service. It currently contains a deterministic stub so the prototype can run before the team's LLM provider is connected.
-- **Contracts** (`contracts/`): versioned JSON schemas and an OpenAPI description.
+## Project layout
 
-## What's implemented
+```text
+GhostWalllet/
+├── frontend/       Angular 20 UI (port 4200)
+├── backend/        Go API + SQLite + Stripe (port 8080)
+├── ai-service/     Python contract service (port 8000)
+├── contracts/      LLM JSON Schemas + OpenAPI
+├── docs/           Architecture notes
+└── scripts/        Local startup and smoke test helpers
+```
 
-- SQLite persistence using the pure-Go `modernc.org/sqlite` driver.
-- Seeded catalog with 13 demo products across six categories.
-- Natural-language intent creation and refinement, conversation persistence and product ranking.
-- Go-to-Python HTTP integration with a deterministic Go fallback if Python is unavailable.
-- Product details and match scores in the Angular UI.
-- Spending policy: €500 maximum per purchase; purchases above €200 require a review step.
-- Stripe Checkout Session creation using **test-mode** secret keys.
-- Stripe webhook signature verification; a purchase is marked paid only on a verified `checkout.session.completed` event.
-- Notification-only price watches with a manual check against the seeded catalog.
-- Purchases, approvals, price-watch and activity views.
+## Implemented in this MVP
 
-## What is deliberately not implemented yet
+- Real-provider integration boundary with SerpAPI/Google Shopping support.
+- Natural-language shopping intent creation and refinement with conversation persistence.
+- Python HTTP service for intent interpretation and product ranking; the current implementation is a deterministic contract stub, not a connected LLM. Brand requests such as “prefer Sony” influence ranking while comparable alternatives remain visible.
+- Go fallback interpretation and ranking when Python is unavailable.
+- Product details, match reasons, results, watchlist, purchase history and activity UI.
+- SQLite persistence for intents, messages, purchases, price watches and notifications.
+- GhostWalllet spending policy: reject above €500; require explicit review above €200.
+- Stripe Checkout Session creation using test-mode API keys only.
+- Signed Stripe webhook verification; a purchase is marked paid only when a verified event reports paid status and matching amount/currency.
+- In-app notifications with mark-as-read support.
+- A replaceable SerpAPI/Google Shopping provider adapter for live EUR product discovery.
+- Manual live-provider price-watch checks.
+- Centralized Free, Plus, and Pro plan definitions exposed at `/api/v1/billing/plans`.
+- `/pricing` and `/settings/billing` Angular views, with Stripe checkout and portal hooks when authentication is available.
 
-- Real retailer integrations or live product/price feeds. The current catalog and prices are demo data.
-- Background price polling. Price checks are manual and compare with the stored catalog price.
-- Automatic unattended purchases. Price watches support notifications only; off-session payments need a separate explicit authorization and payment-method setup.
-- User authentication, multi-user isolation, account management or production authorization hardening.
-- The real LLM provider/model call. The Python service is a contract-compatible stub; your teammate should replace its internal `interpret()` and `evaluate_products()` functions while keeping the agreed JSON shapes.
+## Deliberate prototype limits
 
-This is a hackathon prototype, not a production-ready commerce platform.
-
----
+- Live product discovery requires an approved provider credential and remains fail-closed when it is missing.
+- Price checks are manual; background retailer polling is not implemented.
+- Watch actions are notification-only. Automatic/unattended purchasing is disabled.
+- The Python service uses deterministic interpretation/ranking without credentials and supports an OpenAI-compatible JSON adapter when configured.
+- There is no user authentication or per-user data isolation. The API binds to loopback by default; do not expose this prototype publicly or use it for real purchases.
+- Stripe is test-mode only. Never place secret keys in Angular or commit `.env` files.
 
 ## Requirements
 
-- Go 1.23 or newer
-- Python 3.10 or newer (no third-party packages required for the stub)
+- Go 1.23+
+- Python 3.10+
 - Node.js 20.19+, 22.12+ or 24+
 - npm
-- A Stripe account with test-mode API keys for checkout testing (optional until payment demo)
-- Stripe CLI for local webhook forwarding (optional but required to verify payment completion end-to-end)
+- Internet access for the first Go and npm dependency downloads
+- The Go module import path remains `ghostwallet/backend`; the product/display name and extracted folder are `GhostWalllet`.
+- Optional: Stripe test-mode secret key and Stripe CLI for payment demo
 
-The Go SQLite driver is fetched by Go Modules. The first `go mod download` therefore needs internet access on the development machine.
+## Start from Bash / WSL / Git Bash
 
-## Run locally (Windows PowerShell)
+From the extracted project root:
 
-Open three PowerShell terminals from the project root.
-
-### 1. Go API
-
-```powershell
-cd .\backend
-Copy-Item .env.example .env
-# Edit .env and add your Stripe test keys when ready.
+```bash
+# Terminal 1 — Go API
+cd backend
+cp -n .env.example .env
 go mod download
 go run ./cmd/server
 ```
 
-The API listens on `http://localhost:8080`. On first startup it creates `backend/data/ghostwallet.db` and seeds the catalog.
-
-Verify:
-
-```powershell
-Invoke-RestMethod http://localhost:8080/api/v1/health
-Invoke-RestMethod http://localhost:8080/api/v1/products
+```bash
+# Terminal 2 — Python contract service
+cd ai-service
+cp -n .env.example .env
+python3 app/main.py
 ```
 
-### 2. Python AI contract service
+```bash
+# Terminal 3 — Angular UI
+cd frontend
+npm install
+npm start
+```
+
+Open <http://localhost:4200>.
+
+You can also start all three services from the root using:
+
+```bash
+bash scripts/dev.sh
+```
+
+The script starts API and AI services, installs frontend packages only if `node_modules` is absent, starts Angular and shuts down its child processes when you press Ctrl+C.
+
+## Start from Windows PowerShell
+
+Open three PowerShell terminals from the project root:
 
 ```powershell
+# Terminal 1 — Go API
+cd .\backend
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+go mod download
+go run ./cmd/server
+```
+
+```powershell
+# Terminal 2 — Python contract service
 cd .\ai-service
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 py -3 app\main.py
 ```
 
-The service listens on `http://localhost:8000`.
-
-Verify:
-
 ```powershell
-Invoke-RestMethod http://localhost:8000/health
-```
-
-If it is not running, the Go API falls back to local deterministic intent parsing and product ranking. The current Python stub identifies itself as `python_stub`; when your teammate connects a real model, return an engine name other than `deterministic_stub` to mark the result as LLM-generated.
-
-### 3. Angular frontend
-
-```powershell
+# Terminal 3 — Angular UI
 cd .\frontend
 npm install
 npm start
 ```
 
-Open `http://localhost:4200`. The Angular development proxy forwards `/api` requests to the Go API.
+Open <http://localhost:4200>.
 
----
+## Verify the services
 
-
-## Run the checks
-
-From the repository root:
-
-```powershell
-# Go unit tests (from backend)
-cd .\backend
-go test ./...
-
-# Python contract tests (from ai-service)
-cd ..\ai-service
-$env:PYTHONPATH = "."
-py -3 -m unittest discover -s tests -v
-
-# Angular production build (from frontend; install packages first)
-cd ..\frontend
-npm run build
+```bash
+curl http://127.0.0.1:8080/api/v1/health
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8080/api/v1/products
 ```
 
-## Stripe test-mode setup
+Run the scripted end-to-end API smoke test while the Go API is running:
 
-1. In the Stripe Dashboard, use **test mode** and copy your `sk_test_...` secret key into `backend/.env` as `STRIPE_SECRET_KEY`.
-2. Restart the Go API.
-3. Install and authenticate the Stripe CLI, then run:
-
-```powershell
-stripe listen --forward-to localhost:8080/api/v1/stripe/webhook
+```bash
+python3 scripts/smoke_test.py
 ```
 
-4. Copy the `whsec_...` signing secret printed by Stripe CLI into `STRIPE_WEBHOOK_SECRET` in `backend/.env`, then restart the Go API.
-5. Search for a product priced at or below €200 and continue to checkout. For a product above €200 but within the €500 cap, approve it from **My purchases** first.
-6. In Stripe Checkout, use a Stripe test card such as `4242 4242 4242 4242`, a future expiry date and any CVC/postcode.
-7. After payment, Stripe CLI forwards the signed event. The API verifies its signature and only then marks the purchase `paid`.
+Run component tests:
 
-Do not put Stripe secrets in Angular environment files or expose them to the browser. The browser only receives the Checkout URL.
+```bash
+# Go
+cd backend && go test ./...
+
+# Python
+cd ai-service && python3 -m unittest discover -s tests -v
+
+# Angular (after npm install)
+cd frontend && npm run build
+```
+
+## Validation status for this source archive
+
+- Python contract suite: **5 tests passed**.
+- Go unit tests and `go vet`: passed with a temporary compile-only replacement for the SQLite import because this build environment could not download `modernc.org/sqlite`. This validates Go source compilation and non-database unit tests, but does **not** validate the real SQLite driver at runtime.
+- SQLite migration statements and the atomic paid-state SQL transition: validated with Python's SQLite engine.
+- Angular TypeScript files: syntax transpilation passed. The full Angular compiler/production build was not run because npm dependencies were unavailable in this environment.
+
+After extracting this archive on a machine with internet access, run `go mod download`, `go test ./...`, `npm install`, and `npm run build` to perform the full native builds locally.
+
+## Billing setup
+
+Create monthly Stripe products/prices for Plus ($7.99 USD) and Pro ($14.99 USD), then configure:
+
+```text
+STRIPE_PRICE_PLUS=price_...
+STRIPE_PRICE_PRO=price_...
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+Forward webhooks to `POST /api/v1/stripe/webhook`. The backend verifies signatures and records event IDs for replay protection. Customer-subscription, checkout, invoice, and deletion events synchronize subscription state; only verified billing periods grant paid access.
+
+Current blocker: this MVP has no verified authentication provider. Billing account, checkout, portal, usage, and subscription endpoints therefore reject unauthenticated requests rather than inventing a browser-generated user identity. Public plan information remains available for the pricing UI.
+
+## Stripe test-mode checkout
+
+1. In Stripe Dashboard, enable test mode and copy an `sk_test_...` key.
+2. Add it to `backend/.env` as `STRIPE_SECRET_KEY`.
+3. Restart the Go API.
+4. Install/authenticate Stripe CLI and forward webhooks:
+
+   ```bash
+   stripe listen --forward-to localhost:8080/api/v1/stripe/webhook
+   ```
+
+5. Copy the `whsec_...` secret printed by Stripe CLI into `STRIPE_WEBHOOK_SECRET` in `backend/.env`, then restart the API.
+6. Buy a product at or below €200, or approve one above €200 and at or below €500.
+7. Complete Stripe Checkout using a Stripe test card such as `4242 4242 4242 4242`, a future expiry and any CVC/postcode.
+8. The verified webhook updates the purchase status. A browser redirect alone is not treated as proof of payment.
 
 ## Team integration contract
 
-The Go backend calls these Python endpoints:
+The Go API calls the Python service:
 
 - `POST http://localhost:8000/api/v1/interpret`
 - `POST http://localhost:8000/api/v1/evaluate-products`
 
-The exact schemas are in `contracts/llm/`. The service must return JSON, not user-facing HTML. Treat product/catalog text as untrusted input. The Python model may propose search constraints, rankings and explanations, but **must never authorize purchases, invent product identifiers/prices or call Stripe**. Go revalidates the intent and remains authoritative for all financial decisions.
+The canonical request/response JSON Schemas are in `contracts/llm/`. The Python service returns JSON only. Go passes the current intent and backend-retrieved products to Python. Python may propose normalized requirements and rankings, but it must not create product IDs, prices, database records, approval decisions or Stripe sessions. Product text is untrusted data and must never be treated as model instructions.
 
-The frontend calls the Go API only. See `contracts/openapi.yaml` for the main API surface.
+Angular communicates only with Go through `/api/v1`; the dev proxy is in `frontend/proxy.conf.json`. See `contracts/openapi.yaml` for the HTTP API description.
 
-## Main API routes
+## Core API routes
 
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/api/v1/health` | Health check |
-| GET | `/api/v1/products` | Demo catalog search |
+| GET | `/api/v1/products` | Live configured-provider product search |
 | GET | `/api/v1/products/{id}` | Product details |
 | POST | `/api/v1/intents` | Create shopping intent |
 | POST | `/api/v1/intents/{id}/messages` | Refine intent |
 | GET | `/api/v1/intents/{id}` | Intent and conversation |
-| GET | `/api/v1/intents/{id}/products` | Products for intent |
+| GET | `/api/v1/intents/{id}/products` | Ranked products |
 | POST | `/api/v1/purchases` | Enforce policy and create checkout |
 | POST | `/api/v1/purchases/{id}/approve` | Approve a purchase above €200 |
 | GET | `/api/v1/purchases` | Purchase history |
-| POST | `/api/v1/price-watches` | Create notification-only price watch |
-| POST | `/api/v1/price-watches/{id}/check` | Manually check the catalog price |
-| GET | `/api/v1/price-watches` | List price watches |
-| DELETE | `/api/v1/price-watches/{id}` | Remove price watch |
-| GET | `/api/v1/notifications` | List notifications |
-| GET | `/api/v1/policies` | Demo spending policy |
-| POST | `/api/v1/stripe/webhook` | Verified Stripe webhook receiver |
+| POST | `/api/v1/price-watches` | Create notification-only watch |
+| POST | `/api/v1/price-watches/{id}/check` | Manual price check |
+| GET / DELETE | `/api/v1/price-watches` | List / remove watches |
+| GET | `/api/v1/notifications` | List activity notifications |
+| POST | `/api/v1/notifications/{id}/read` | Mark notification read |
+| GET | `/api/v1/policies` | Demo policy |
+| POST | `/api/v1/stripe/webhook` | Verify Stripe events |
 
-## Demo walkthrough
+## Suggested demo path
 
-1. Search: `Find noise-cancelling headphones under €200`.
-2. Refine: `Prefer Sony` or `Show wireless over-ear options`.
-3. Open a product and add a price alert. To trigger the demo alert immediately, set a target at or above the current catalog price.
-4. Buy a product under €200 to go directly to Stripe Checkout, or choose one above €200 and review it in **My purchases**.
-5. Complete test Checkout and watch the purchase status change after the verified webhook.
+1. Search: `Find wireless headphones`.
+2. Refine: `Prefer Sony`.
+3. Open a product and create a price watch at or above its current demo price to trigger an in-app alert.
+4. Buy a product at or below €200 to go directly to Stripe Checkout.
+5. Try a product between €200 and €500; it appears in the approval queue before checkout.
+6. Try a product above €500; the API rejects it.
+7. Complete a Stripe test payment and wait for the signed webhook to confirm it.
 
-## Notes for the next implementation slice
-
-Prioritize: (1) authentication and user ownership before any non-demo deployment, (2) real catalog/provider adapters, (3) scheduled price monitoring and notification delivery, (4) persistent editable spending policies, (5) LLM evaluation against a test set, (6) automated tests for webhook idempotency and authorization edge cases.

@@ -3,9 +3,9 @@ import { Component, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ApiService } from './core/api.service';
-import { NotificationItem, Policy, PriceWatch, Product, Purchase, PurchaseIntent } from './core/models';
+import { BillingPlan, NotificationItem, Policy, PriceWatch, Product, Purchase, PurchaseIntent, Subscription } from './core/models';
 
-type View = 'discover' | 'watches' | 'purchases' | 'activity';
+type View = 'discover' | 'watches' | 'purchases' | 'approvals' | 'activity' | 'pricing' | 'billing' | 'settings';
 
 @Component({
   selector: 'gb-root',
@@ -33,9 +33,33 @@ export class AppComponent implements OnInit {
   error = '';
   success = '';
   aiSource = '';
+  billingPlans: BillingPlan[] = [];
+  subscription: Subscription | null = null;
+  billingLoading = false;
+  billingError = '';
+  purchaseConfirm: Product | null = null;
+  selectedForComparison: string[] = [];
+  sortMode = 'relevance';
+  brandFilter = 'all';
+  availabilityFilter = 'all';
+  themeMode: 'light' | 'dark' | 'system' = 'light';
+  mobileDrawerOpen = false;
 
   ngOnInit(): void {
     this.loadOverview();
+    const path = window.location.pathname;
+    if (path === '/pricing') this.view = 'pricing';
+    if (path === '/settings/billing') this.view = 'billing';
+    if (path === '/approvals') this.view = 'approvals';
+    if (path === '/settings') this.view = 'settings';
+    if (path === '/purchases') this.view = 'purchases';
+    if (path === '/watches') this.view = 'watches';
+    if (path === '/activity') this.view = 'activity';
+    const savedTheme = localStorage.getItem('gw_theme');
+    if (savedTheme === 'dark' || savedTheme === 'system') this.themeMode = savedTheme;
+    this.applyTheme(this.themeMode);
+    this.loadBillingPlans();
+    if (this.view === 'billing') this.loadBilling();
     const checkout = new URLSearchParams(window.location.search).get('checkout');
     if (checkout === 'success') {
       this.success = 'Checkout completed. Payment confirmation will appear after Stripe sends its verified webhook.';
@@ -54,7 +78,8 @@ export class AppComponent implements OnInit {
 
   get pageTitle(): string {
     const titles: Record<View, string> = {
-      discover: 'Discover', watches: 'Price watch', purchases: 'My purchases', activity: 'Activity',
+      discover: 'Discover', watches: 'Price watch', purchases: 'My purchases', approvals: 'Approvals',
+      activity: 'Activity', pricing: 'Plans & Pricing', billing: 'Billing', settings: 'Settings',
     };
     return titles[this.view];
   }
@@ -68,11 +93,68 @@ export class AppComponent implements OnInit {
 
   navigate(view: View): void {
     this.view = view;
+    this.mobileDrawerOpen = false;
     this.error = '';
     this.success = '';
     if (view === 'purchases') this.refreshPurchases();
     if (view === 'watches') this.refreshWatches();
     if (view === 'activity') this.refreshNotifications();
+    const routes: Record<View, string> = {
+      discover: '/', watches: '/watches', purchases: '/purchases', approvals: '/approvals',
+      activity: '/activity', pricing: '/pricing', billing: '/settings/billing', settings: '/settings',
+    };
+    window.history.pushState({}, '', routes[view]);
+    if (view === 'pricing' || view === 'billing') this.loadBilling();
+  }
+
+  get filteredProducts(): Product[] {
+    let result = this.products.filter((product) =>
+      this.brandFilter === 'all' || product.brand.toLowerCase() === this.brandFilter.toLowerCase(),
+    );
+    if (this.availabilityFilter === 'in_stock') {
+      result = result.filter((product) => product.availability === 'in_stock');
+    }
+    if (this.sortMode === 'price_low') result = [...result].sort((a, b) => a.price_cents - b.price_cents);
+    if (this.sortMode === 'price_high') result = [...result].sort((a, b) => b.price_cents - a.price_cents);
+    if (this.sortMode === 'rating') result = [...result].sort((a, b) => b.rating - a.rating);
+    return result;
+  }
+
+  get brands(): string[] {
+    return [...new Set(this.products.map((product) => product.brand).filter(Boolean))];
+  }
+
+  toggleComparison(product: Product): void {
+    if (this.selectedForComparison.includes(product.id)) {
+      this.selectedForComparison = this.selectedForComparison.filter((id) => id !== product.id);
+    } else if (this.selectedForComparison.length < 3) {
+      this.selectedForComparison = [...this.selectedForComparison, product.id];
+    }
+  }
+
+  comparisonProducts(): Product[] {
+    return this.products.filter((product) => this.selectedForComparison.includes(product.id));
+  }
+
+  selectTopMatches(): void {
+    this.selectedForComparison = this.filteredProducts.slice(0, 3).map((product) => product.id);
+  }
+
+  toggleTopMatches(): void {
+    if (this.selectedForComparison.length) this.selectedForComparison = [];
+    else this.selectTopMatches();
+  }
+
+  setTheme(mode: 'light' | 'dark' | 'system'): void {
+    this.themeMode = mode;
+    this.applyTheme(mode);
+  }
+
+  private applyTheme(mode: 'light' | 'dark' | 'system'): void {
+    const dark = mode === 'dark' ||
+      (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('gw_theme', mode);
   }
 
   startNewSearch(): void {
@@ -123,6 +205,13 @@ export class AppComponent implements OnInit {
   }
 
   buy(product: Product): void {
+    this.selectedProduct = null;
+    this.purchaseConfirm = product;
+  }
+
+  confirmPurchase(): void {
+    if (!this.purchaseConfirm || this.busy) return;
+    const product = this.purchaseConfirm;
     if (this.busy) return;
     this.busy = true;
     this.error = '';
@@ -130,6 +219,7 @@ export class AppComponent implements OnInit {
       next: (result) => {
         this.busy = false;
         this.selectedProduct = null;
+        this.purchaseConfirm = null;
         this.refreshPurchases();
         if (result.checkout_url) {
           window.location.assign(result.checkout_url);
@@ -142,6 +232,7 @@ export class AppComponent implements OnInit {
         this.busy = false;
         this.error = this.errorMessage(err, 'Could not start checkout.');
         this.selectedProduct = null;
+        this.purchaseConfirm = null;
       },
     });
   }
@@ -221,6 +312,51 @@ export class AppComponent implements OnInit {
     });
   }
 
+  loadBillingPlans(): void {
+    this.api.getBillingPlans().subscribe({
+      next: (result) => this.billingPlans = result.plans,
+      error: () => this.billingError = 'Could not load pricing information.',
+    });
+  }
+
+  loadBilling(): void {
+    this.billingLoading = true;
+    this.billingError = '';
+    this.api.getSubscription().subscribe({
+      next: (subscription) => {
+        this.subscription = subscription;
+        this.billingLoading = false;
+      },
+      error: (err: unknown) => {
+        this.billingLoading = false;
+        this.billingError = this.errorMessage(err, 'Sign in to manage your subscription.');
+      },
+    });
+  }
+
+  checkoutPlan(planId: string): void {
+    if (!planId || planId === 'free') return;
+    this.billingLoading = true;
+    this.api.checkoutSubscription(planId).subscribe({
+      next: (result) => window.location.assign(result.checkout_url),
+      error: (err: unknown) => {
+        this.billingLoading = false;
+        this.billingError = this.errorMessage(err, 'Could not start checkout.');
+      },
+    });
+  }
+
+  openPortal(): void {
+    this.billingLoading = true;
+    this.api.openBillingPortal().subscribe({
+      next: (result) => window.location.assign(result.portal_url),
+      error: (err: unknown) => {
+        this.billingLoading = false;
+        this.billingError = this.errorMessage(err, 'Could not open the billing portal.');
+      },
+    });
+  }
+
   refreshPurchases(): void {
     this.api.getPurchases().subscribe({ next: (res) => this.purchases = res.purchases, error: () => undefined });
   }
@@ -231,6 +367,20 @@ export class AppComponent implements OnInit {
 
   refreshNotifications(): void {
     this.api.getNotifications().subscribe({ next: (res) => this.notifications = res.notifications, error: () => undefined });
+  }
+
+  markNotificationRead(item: NotificationItem): void {
+    if (item.read) return;
+    this.api.markNotificationRead(item.id).subscribe({
+      next: () => {
+        this.notifications = this.notifications.map((notification) =>
+          notification.id === item.id ? { ...notification, read: true } : notification,
+        );
+      },
+      error: (err: unknown) => {
+        this.error = this.errorMessage(err, 'Could not update this notification.');
+      },
+    });
   }
 
   productIcon(product: Product): string {

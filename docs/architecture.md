@@ -1,4 +1,4 @@
-# GhostWallet MVP architecture
+# GhostWalllet MVP architecture
 
 ## Services
 
@@ -14,13 +14,13 @@ Go API (8080) ------------------------> Stripe Checkout API
   |   Python AI service (8000) <--------- Go webhook endpoint
   |
   v
-SQLite (products, intents, messages,
+SQLite (provider product cache, intents, messages,
 purchases, price watches, notifications)
 ```
 
 ## Ownership boundaries
 
-**Go owns:** canonical product/catalog data, product IDs and prices, purchase intent state, conversation persistence, budget and policy enforcement, purchase records, approval state, Stripe Session creation, webhook signature verification, payment state and notifications.
+**Go owns:** provider orchestration and product-cache provenance, product IDs and prices, purchase intent state, conversation persistence, budget and policy enforcement, purchase records, approval state, Stripe Session creation, webhook signature verification, payment state and notifications.
 
 **Python owns:** natural-language interpretation proposals, extracting preference/constraint candidates, product ranking and explanations. Python receives products from Go and must only reference their supplied IDs. It does not own the database and has no Stripe credentials.
 
@@ -34,17 +34,17 @@ purchases, price watches, notifications)
 - Above €200 and at or below €500: persist as `awaiting_approval`.
 - At or below €200: require a configured Stripe test secret, create a Checkout Session server-side, persist `pending_payment` and return the Checkout URL.
 - Approved purchase: Go creates its Checkout Session and changes it to `pending_payment`.
-- On `checkout.session.completed`, Go verifies `Stripe-Signature`, checks `metadata.purchase_id`, and changes the purchase to `paid`.
+- On `checkout.session.completed` (or `checkout.session.async_payment_succeeded`), Go verifies `Stripe-Signature`, requires Stripe's `payment_status` to be `paid`, and atomically matches the session ID, amount and currency before changing the purchase to `paid`. Repeated webhook deliveries do not create repeated payment notifications.
 
 The prototype does not consider a browser redirect proof of payment. Only a verified webhook changes the state to `paid`.
 
 ## Price-watch lifecycle
 
-A watch contains a product ID, EUR target price and `notify` action. A manual check compares the stored catalog price to the target. When the target is reached, the watch becomes `triggered` and a notification is stored. The catalog is static in this MVP; no external merchant checks or background scheduler are active.
+A watch contains a product ID, EUR target price and `notify` action. A manual check may query the configured provider for the latest matching live result. When the target is reached, the watch becomes `triggered` and a notification is stored. Background scheduling and price history are not active.
 
 ## LLM integration
 
-The API client has a timeout and deterministic fallback. The Python service is replaceable behind `POST /api/v1/interpret` and `POST /api/v1/evaluate-products`. The schemas under `contracts/llm/` define the team boundary. Go normalizes and validates every proposal and keeps responsibility for purchase decisions.
+The API client has a timeout and deterministic fallback. The Python service is replaceable behind `POST /api/v1/interpret` and `POST /api/v1/evaluate-products`. The schemas under `contracts/llm/` define the team boundary. Go normalizes and validates every proposal and keeps responsibility for purchase decisions. Category and budget are hard catalog/purchase constraints; brand is a soft preference that should influence ranking without silently hiding alternatives.
 
 ## Prototype security boundaries
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ghostwallet.local/contracts/llm/interpret-request.schema.json",
-  "title": "GhostWallet LLM interpret request",
+  "$id": "https://ghostwalllet.local/contracts/llm/interpret-request.schema.json",
+  "title": "GhostWalllet LLM interpret request",
   "type": "object",
   "additionalProperties": false,
   "required": ["contract_version", "operation", "request_id", "locale", "user_message", "conversation", "supported_capabilities"],
