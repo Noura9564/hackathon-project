@@ -44,7 +44,7 @@ A watch contains a product ID, EUR target price and `notify` action. A manual ch
 
 ## LLM integration
 
-The API client has a timeout and deterministic fallback. The Python service is replaceable behind `POST /api/v1/interpret` and `POST /api/v1/evaluate-products`. The schemas under `contracts/llm/` define the team boundary. Go normalizes and validates every proposal and keeps responsibility for purchase decisions. Category and budget are hard catalog/purchase constraints; brand is a soft preference that should influence ranking without silently hiding alternatives.
+The Go API calls the Python service through `POST /api/v1/interpret` and `POST /api/v1/evaluate-products`, with bounded HTTP/provider timeouts. Python adapts the existing `interpret_request.py` output and runs `final_stage.py` over the supplied model rankings and Go-provided policy values. Both LLM operations use `LLM_API_URL`, `LLM_MODEL`, and (when needed) `LLM_API_KEY` from the Python service environment. Missing configuration, rate limits, timeouts, malformed JSON, and invalid product IDs are reported as errors; the Go client does not fabricate fallback interpretations or recommendations. The schemas under `contracts/llm/` define the service boundary. Go validates proposals and remains authoritative for product data, purchase limits, approval state, and checkout.
 
 ## Prototype security boundaries
 

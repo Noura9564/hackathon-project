@@ -3,25 +3,41 @@
   "$id": "https://ghostwalllet.local/contracts/llm/evaluate-products-response.schema.json",
   "title": "GhostWalllet LLM product evaluation response",
   "type": "object",
-  "required": ["recommendations", "best_match_product_id", "assistant_message"],
+  "required": ["recommendations", "best_match_product_id", "assistant_message", "final_status", "rejected_products_report"],
   "properties": {
     "engine": {"type": "string"},
     "recommendations": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["product_id", "score", "reason", "pros", "cons"],
+        "required": ["product_id", "score", "reason", "pros", "cons", "purchasable", "requires_human_approval", "guardrail_violations"],
         "properties": {
           "product_id": {"type": "string"},
           "score": {"type": "integer", "minimum": 0, "maximum": 100},
           "reason": {"type": "string"},
           "pros": {"type": "array", "items": {"type": "string"}},
           "cons": {"type": "array", "items": {"type": "string"}},
-          "hard_constraint_results": {"type": "object"}
+          "purchasable": {"type": "boolean"},
+          "requires_human_approval": {"type": "boolean"},
+          "guardrail_violations": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
     "best_match_product_id": {"type": "string"},
-    "assistant_message": {"type": "string"}
+    "assistant_message": {"type": "string"},
+    "final_status": {"enum": ["ready_for_checkout", "no_purchasable_match"]},
+    "rejected_products_report": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["product_id", "name", "price_eur", "reasons"],
+        "properties": {
+          "product_id": {"type": "string"},
+          "name": {"type": "string"},
+          "price_eur": {"type": "number"},
+          "reasons": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
   }
 }

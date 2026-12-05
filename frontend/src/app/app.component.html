@@ -70,6 +70,8 @@
             @for (requirement of intent.requirements; track requirement) { <b>{{ requirement }}</b> }
             @if (intent.max_price_cents) { <b>Max {{ money(intent.max_price_cents, intent.currency) }}</b> }
           </section>
+          @if (recommendationMessage) { <div class="notice notice-success" role="status"><span>✦</span><p>{{ recommendationMessage }}</p></div> }
+          @if (evaluationStatus === 'no_purchasable_match') { <div class="notice notice-error" role="status"><span>!</span><p>No product passed the final wallet and request checks. Review the warnings before continuing.</p></div> }
           <div class="results-toolbar">
             <div>
               <select [(ngModel)]="sortMode" name="sortMode" aria-label="Sort products">
@@ -98,7 +100,11 @@
                     @if (product.description) { <p class="product-description">{{ product.description }}</p> }
                     <div class="product-spec">Verified listing</div>
                     <div class="product-status"><span><b>★ {{ product.rating.toFixed(1) }}</b> · {{ product.review_count | number }} reviews</span><span>{{ availabilityLabel(product.availability) }}</span></div>
-                    @if (product.match_reason) { <p class="match-reason">“{{ product.match_reason }}”</p> } @else { <p class="match-reason">Matched to your stated requirements.</p> }
+                    @if (product.match_reason) { <p class="match-reason">“{{ product.match_reason }}”</p> }
+                    @if (product.pros?.length) { <ul class="match-reason">@for (pro of product.pros; track pro) { <li>{{ pro }}</li> }</ul> }
+                    @if (product.cons?.length) { <ul class="match-reason">@for (con of product.cons; track con) { <li>{{ con }}</li> }</ul> }
+                    @if (product.evaluation_checked && !product.purchasable) { <p class="match-reason" role="alert">Not eligible for checkout:</p><ul class="match-reason">@for (warning of product.guardrail_violations; track warning) { <li>{{ warning }}</li> }</ul> }
+                    @if (product.requires_human_approval) { <p class="match-reason">Human approval is required before checkout.</p> }
                     <div class="product-bottom"><div><strong>{{ money(product.price_cents, product.currency) }}</strong><small>{{ product.category }}</small></div><div><button type="button" class="watch-button" (click)="openWatch(product)" aria-label="Watch price">♡</button><button type="button" class="primary-button" (click)="openProduct(product)">Details</button></div></div>
                   </div>
                 </article>
@@ -172,8 +178,13 @@
       <div class="modal-body"><span class="eyebrow">PRODUCT DETAILS</span><h2>{{ selectedProduct.name }}</h2><p>{{ selectedProduct.description }}</p>
         <div class="modal-price"><strong>{{ money(selectedProduct.price_cents, selectedProduct.currency) }}</strong><span>at {{ selectedProduct.merchant }}</span></div>
         <div class="spec-list">@for (entry of (selectedProduct.specs | keyvalue); track entry.key) { <div><span>{{ entry.key }}</span><b>{{ entry.value }}</b></div> }</div>
-        <div class="purchase-protection"><strong>Purchase protection</strong><span>✓ Within your purchase limit</span><span>✓ Merchant is permitted</span></div>
-        <div class="modal-actions"><button type="button" class="secondary-button" (click)="openWatch(selectedProduct)">Watch price</button><button type="button" class="primary-button" [disabled]="busy" (click)="buy(selectedProduct)">Buy now</button></div>
+        <div class="purchase-protection"><strong>AI and wallet checks</strong>
+          @if (selectedProduct.evaluation_checked && selectedProduct.purchasable) { <span>✓ Passed request and wallet checks</span> }
+          @if (selectedProduct.requires_human_approval) { <span>Human approval will be required before checkout.</span> }
+          @if (selectedProduct.evaluation_checked && !selectedProduct.purchasable) { @for (warning of selectedProduct.guardrail_violations; track warning) { <span>{{ warning }}</span> } }
+          @if (!selectedProduct.evaluation_checked) { <span>Checkout is unavailable until this product has been evaluated.</span> }
+        </div>
+        <div class="modal-actions"><button type="button" class="secondary-button" (click)="openWatch(selectedProduct)">Watch price</button><button type="button" class="primary-button" [disabled]="busy || !selectedProduct.evaluation_checked || !selectedProduct.purchasable" (click)="buy(selectedProduct)">Buy now</button></div>
       </div>
     </section>
   </div>

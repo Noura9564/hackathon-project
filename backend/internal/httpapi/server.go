@@ -141,7 +141,11 @@ func (s *Server) createIntent(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	id := newID("int")
-	aiResp, aiLive := s.ai.Interpret(r.Context(), llm.InterpretRequest{ContractVersion: "1.0", Operation: "interpret_request", RequestID: id, Locale: "en", UserMessage: input.Message, Conversation: []llm.ConversationMessage{}, SupportedCapabilities: []string{"product_search", "price_monitoring", "notifications", "stripe_checkout"}})
+	aiResp, aiLive, err := s.ai.Interpret(r.Context(), llm.InterpretRequest{ContractVersion: "1.0", Operation: "interpret_request", RequestID: id, Locale: "en", UserMessage: input.Message, Conversation: []llm.ConversationMessage{}, SupportedCapabilities: []string{"product_search"}})
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "AI interpretation is unavailable: "+err.Error())
+		return
+	}
 	if err := s.consumeAIOperation(r, "anonymous", "interpret", id); err != nil {
 		if limit, ok := err.(*limitError); ok {
 			writeLimitError(w, limit)
@@ -154,7 +158,7 @@ func (s *Server) createIntent(w http.ResponseWriter, r *http.Request) {
 	if proposal.Currency == "" {
 		proposal.Currency = "EUR"
 	}
-	intent := domain.Intent{ID: id, OriginalMessage: input.Message, Category: proposal.Category, Keywords: proposal.Keywords, Requirements: proposal.Requirements, Brand: proposal.Brand, MaxPriceCents: proposal.MaxPriceCents, Currency: proposal.Currency, Status: aiResp.Status, AssistantMessage: aiResp.AssistantMessage, CreatedAt: now, UpdatedAt: now}
+	intent := domain.Intent{ID: id, OriginalMessage: input.Message, Category: proposal.Category, Keywords: proposal.Keywords, Requirements: proposal.Requirements, Brand: proposal.Brand, MaxPriceCents: proposal.MaxPriceCents, Currency: proposal.Currency, Status: aiResp.Status, AssistantMessage: aiResp.AssistantMessage, AIIntent: aiResp.AIIntent, CreatedAt: now, UpdatedAt: now}
 	if intent.Status == "" {
 		intent.Status = "ready_to_search"
 	}
@@ -184,8 +188,15 @@ func (s *Server) createIntent(w http.ResponseWriter, r *http.Request) {
 	}
 	recommendations := []domain.Recommendation{}
 	rankingSource := "not_run"
+	recommendationMessage := ""
+	evaluationStatus := ""
+	rejectedProducts := []llm.RejectedProduct{}
 	if intent.Status == "ready_to_search" && len(filtered) > 0 {
-		evaluated, rankingLive := s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: id, Intent: intent, Products: filtered})
+		evaluated, rankingLive, evaluateErr := s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: id, Intent: intent, Products: filtered, Policy: spendingPolicy()})
+		if evaluateErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "AI product evaluation is unavailable: "+evaluateErr.Error())
+			return
+		}
 		if err := s.consumeAIOperation(r, "anonymous", "evaluate", id+":evaluate"); err != nil {
 			if limit, ok := err.(*limitError); ok {
 				writeLimitError(w, limit)
@@ -194,9 +205,12 @@ func (s *Server) createIntent(w http.ResponseWriter, r *http.Request) {
 		}
 		recommendations = evaluated.Recommendations
 		rankingSource = sourceLabel(rankingLive, evaluated.Engine)
+		recommendationMessage = evaluated.AssistantMessage
+		evaluationStatus = evaluated.FinalStatus
+		rejectedProducts = evaluated.RejectedProductsReport
 	}
 	filtered = limitComparisonProducts(filtered)
-	writeJSON(w, 201, map[string]any{"intent": intent, "products": decorateProducts(filtered, recommendations), "assistant_message": intent.AssistantMessage, "ai_source": sourceLabel(aiLive, aiResp.Engine), "ranking_source": rankingSource})
+	writeJSON(w, 201, map[string]any{"intent": intent, "products": decorateProducts(filtered, recommendations), "assistant_message": intent.AssistantMessage, "recommendation_message": recommendationMessage, "evaluation_status": evaluationStatus, "rejected_products_report": rejectedProducts, "ai_source": sourceLabel(aiLive, aiResp.Engine), "ranking_source": rankingSource})
 }
 
 func (s *Server) getIntent(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +264,11 @@ func (s *Server) refineIntent(w http.ResponseWriter, r *http.Request) {
 	for _, m := range prior {
 		conversation = append(conversation, llm.ConversationMessage{Role: m.Role, Content: m.Content})
 	}
-	aiResp, aiLive := s.ai.Interpret(r.Context(), llm.InterpretRequest{ContractVersion: "1.0", Operation: "interpret_request", RequestID: id, Locale: "en", UserMessage: input.Message, Conversation: conversation, CurrentIntent: &current, SupportedCapabilities: []string{"product_search", "price_monitoring", "notifications", "stripe_checkout"}})
+	aiResp, aiLive, err := s.ai.Interpret(r.Context(), llm.InterpretRequest{ContractVersion: "1.0", Operation: "interpret_request", RequestID: id, Locale: "en", UserMessage: input.Message, Conversation: conversation, CurrentIntent: &current, SupportedCapabilities: []string{"product_search"}})
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "AI interpretation is unavailable: "+err.Error())
+		return
+	}
 	if err := s.consumeAIOperation(r, "anonymous", "interpret", id+":"+input.Message); err != nil {
 		if limit, ok := err.(*limitError); ok {
 			writeLimitError(w, limit)
@@ -260,21 +278,6 @@ func (s *Server) refineIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := aiResp.IntentProposal
-	if p.Category == "" {
-		p.Category = current.Category
-	}
-	if len(p.Keywords) == 0 {
-		p.Keywords = current.Keywords
-	}
-	if len(p.Requirements) == 0 {
-		p.Requirements = current.Requirements
-	}
-	if p.Brand == "" {
-		p.Brand = current.Brand
-	}
-	if p.MaxPriceCents == 0 {
-		p.MaxPriceCents = current.MaxPriceCents
-	}
 	if p.Currency == "" {
 		p.Currency = current.Currency
 	}
@@ -284,9 +287,10 @@ func (s *Server) refineIntent(w http.ResponseWriter, r *http.Request) {
 	current.Brand = p.Brand
 	current.MaxPriceCents = p.MaxPriceCents
 	current.Currency = p.Currency
-	current.Status = "ready_to_search"
+	current.Status = aiResp.Status
 	current.UpdatedAt = time.Now().UTC()
 	current.AssistantMessage = aiResp.AssistantMessage
+	current.AIIntent = aiResp.AIIntent
 	if current.AssistantMessage == "" {
 		current.AssistantMessage = "I updated your shopping criteria and refreshed the matches."
 	}
@@ -313,8 +317,15 @@ func (s *Server) refineIntent(w http.ResponseWriter, r *http.Request) {
 	}
 	recommendations := []domain.Recommendation{}
 	rankingSource := "not_run"
+	recommendationMessage := ""
+	evaluationStatus := ""
+	rejectedProducts := []llm.RejectedProduct{}
 	if len(filtered) > 0 {
-		evaluated, rankingLive := s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: id, Intent: current, Products: filtered})
+		evaluated, rankingLive, evaluateErr := s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: id, Intent: current, Products: filtered, Policy: spendingPolicy()})
+		if evaluateErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "AI product evaluation is unavailable: "+evaluateErr.Error())
+			return
+		}
 		if err := s.consumeAIOperation(r, "anonymous", "evaluate", id+":evaluate:"+input.Message); err != nil {
 			if limit, ok := err.(*limitError); ok {
 				writeLimitError(w, limit)
@@ -323,9 +334,12 @@ func (s *Server) refineIntent(w http.ResponseWriter, r *http.Request) {
 		}
 		recommendations = evaluated.Recommendations
 		rankingSource = sourceLabel(rankingLive, evaluated.Engine)
+		recommendationMessage = evaluated.AssistantMessage
+		evaluationStatus = evaluated.FinalStatus
+		rejectedProducts = evaluated.RejectedProductsReport
 	}
 	filtered = limitComparisonProducts(filtered)
-	writeJSON(w, 200, map[string]any{"intent": current, "products": decorateProducts(filtered, recommendations), "assistant_message": current.AssistantMessage, "ai_source": sourceLabel(aiLive, aiResp.Engine), "ranking_source": rankingSource})
+	writeJSON(w, 200, map[string]any{"intent": current, "products": decorateProducts(filtered, recommendations), "assistant_message": current.AssistantMessage, "recommendation_message": recommendationMessage, "evaluation_status": evaluationStatus, "rejected_products_report": rejectedProducts, "ai_source": sourceLabel(aiLive, aiResp.Engine), "ranking_source": rankingSource})
 }
 
 func (s *Server) getIntentProducts(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +360,19 @@ func (s *Server) getIntentProducts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ranked, _ := s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: intent.ID, Intent: intent, Products: products})
+	ranked := llm.EvaluateResponse{
+		Recommendations:        []domain.Recommendation{},
+		RejectedProductsReport: []llm.RejectedProduct{},
+		FinalStatus:            "not_run",
+	}
+	if len(products) > 0 {
+		var evalErr error
+		ranked, _, evalErr = s.ai.Evaluate(r.Context(), llm.EvaluateRequest{ContractVersion: "1.0", Operation: "evaluate_products", RequestID: intent.ID, Intent: intent, Products: products, Policy: spendingPolicy()})
+		if evalErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "AI product evaluation is unavailable: "+evalErr.Error())
+			return
+		}
+	}
 	if err := s.consumeAIOperation(r, "anonymous", "evaluate", intent.ID+":get-products"); err != nil {
 		if limit, ok := err.(*limitError); ok {
 			writeLimitError(w, limit)
@@ -354,15 +380,23 @@ func (s *Server) getIntentProducts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	products = limitComparisonProducts(products)
-	writeJSON(w, 200, map[string]any{"products": decorateProducts(products, ranked.Recommendations)})
+	recommendationMessage := ranked.AssistantMessage
+	if recommendationMessage == "" {
+		recommendationMessage = intent.AssistantMessage
+	}
+	writeJSON(w, 200, map[string]any{"products": decorateProducts(products, ranked.Recommendations), "recommendation_message": recommendationMessage, "evaluation_status": ranked.FinalStatus, "rejected_products_report": ranked.RejectedProductsReport})
 }
 
 type decoratedProduct struct {
 	domain.Product
-	MatchScore  int      `json:"match_score"`
-	MatchReason string   `json:"match_reason"`
-	Pros        []string `json:"pros"`
-	Cons        []string `json:"cons"`
+	MatchScore            int      `json:"match_score"`
+	MatchReason           string   `json:"match_reason"`
+	Pros                  []string `json:"pros"`
+	Cons                  []string `json:"cons"`
+	EvaluationChecked     bool     `json:"evaluation_checked"`
+	Purchasable           bool     `json:"purchasable"`
+	RequiresHumanApproval bool     `json:"requires_human_approval"`
+	GuardrailViolations   []string `json:"guardrail_violations"`
 }
 
 func decorateProducts(products []domain.Product, recs []domain.Recommendation) []decoratedProduct {
@@ -372,8 +406,12 @@ func decorateProducts(products []domain.Product, recs []domain.Recommendation) [
 	}
 	out := make([]decoratedProduct, 0, len(products))
 	for _, p := range products {
-		r := byID[p.ID]
-		out = append(out, decoratedProduct{Product: p, MatchScore: r.Score, MatchReason: r.Reason, Pros: r.Pros, Cons: r.Cons})
+		r, checked := byID[p.ID]
+		out = append(out, decoratedProduct{
+			Product: p, MatchScore: r.Score, MatchReason: r.Reason, Pros: r.Pros, Cons: r.Cons,
+			EvaluationChecked: checked, Purchasable: r.Purchasable,
+			RequiresHumanApproval: r.RequiresHumanApproval, GuardrailViolations: r.GuardrailViolations,
+		})
 	}
 	for i := 0; i < len(out); i++ {
 		for j := i + 1; j < len(out); j++ {
@@ -495,11 +533,148 @@ func purchaseIntentRejection(product domain.Product, intent domain.Intent) strin
 	if intent.MaxPriceCents > 0 && product.PriceCents > intent.MaxPriceCents {
 		return "This product exceeds the maximum price in your shopping intent."
 	}
+	if len(intent.AIIntent) == 0 {
+		return ""
+	}
+	var details struct {
+		Budget *struct {
+			MaxTotalAmountMinor int64 `json:"max_total_amount_minor"`
+		} `json:"budget"`
+		HardConstraints []struct {
+			Attribute string `json:"attribute"`
+			Operator  string `json:"operator"`
+			Value     any    `json:"value"`
+		} `json:"hard_constraints"`
+		ExcludedBrands []string `json:"excluded_brands"`
+	}
+	if err := json.Unmarshal(intent.AIIntent, &details); err != nil {
+		return "The structured shopping requirements could not be verified."
+	}
+	if details.Budget != nil && details.Budget.MaxTotalAmountMinor > 0 && product.PriceCents > details.Budget.MaxTotalAmountMinor {
+		return "This product exceeds the maximum price in your shopping intent."
+	}
+	for _, excluded := range details.ExcludedBrands {
+		if strings.EqualFold(excluded, product.Brand) {
+			return fmt.Sprintf("Brand %q is excluded by your shopping intent.", product.Brand)
+		}
+	}
+	for _, constraint := range details.HardConstraints {
+		if reason := intentConstraintRejection(product, constraint.Attribute, constraint.Operator, constraint.Value); reason != "" {
+			return reason
+		}
+	}
 	return ""
 }
 
+func intentConstraintRejection(product domain.Product, attribute, operator string, expected any) string {
+	var actual any
+	switch attribute {
+	case "total_price_minor":
+		actual = float64(product.PriceCents)
+	case "brand":
+		actual = product.Brand
+	case "category":
+		actual = product.Category
+	default:
+		value, ok := product.Specs[attribute]
+		if !ok || strings.TrimSpace(value) == "" {
+			return fmt.Sprintf("Could not verify required attribute %q.", attribute)
+		}
+		if number, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+			actual = number
+		} else {
+			actual = value
+		}
+	}
+
+	failure := fmt.Sprintf("Product does not satisfy required constraint %q.", attribute)
+	switch operator {
+	case "greater_than_or_equal", "less_than_or_equal", "less_than":
+		actualNumber, actualOK := numericValue(actual)
+		expectedNumber, expectedOK := numericValue(expected)
+		if !actualOK || !expectedOK {
+			return fmt.Sprintf("Could not verify numeric constraint %q.", attribute)
+		}
+		switch operator {
+		case "greater_than_or_equal":
+			if actualNumber >= expectedNumber {
+				return ""
+			}
+		case "less_than_or_equal":
+			if actualNumber <= expectedNumber {
+				return ""
+			}
+		case "less_than":
+			if actualNumber < expectedNumber {
+				return ""
+			}
+		}
+		return failure
+	case "equal":
+		if actualString, ok := actual.(string); ok {
+			if expectedString, expectedOK := expected.(string); expectedOK && strings.EqualFold(actualString, expectedString) {
+				return ""
+			}
+		} else if actualNumber, actualOK := numericValue(actual); actualOK {
+			if expectedNumber, expectedOK := numericValue(expected); expectedOK && actualNumber == expectedNumber {
+				return ""
+			}
+		}
+		return failure
+	case "in":
+		values, ok := expected.([]any)
+		if !ok {
+			return fmt.Sprintf("Could not verify allowed values for %q.", attribute)
+		}
+		for _, value := range values {
+			if actualString, stringOK := actual.(string); stringOK {
+				if expectedString, expectedOK := value.(string); expectedOK && strings.EqualFold(actualString, expectedString) {
+					return ""
+				}
+			} else if actualNumber, actualOK := numericValue(actual); actualOK {
+				if expectedNumber, expectedOK := numericValue(value); expectedOK && actualNumber == expectedNumber {
+					return ""
+				}
+			}
+		}
+		return failure
+	case "contains_all":
+		actualString, ok := actual.(string)
+		values, valuesOK := expected.([]any)
+		if !ok || !valuesOK {
+			return fmt.Sprintf("Could not verify required items for %q.", attribute)
+		}
+		for _, value := range values {
+			required, requiredOK := value.(string)
+			if !requiredOK || !strings.Contains(strings.ToLower(actualString), strings.ToLower(required)) {
+				return failure
+			}
+		}
+		return ""
+	default:
+		return fmt.Sprintf("Unsupported required constraint %q.", attribute)
+	}
+}
+
+func numericValue(value any) (float64, bool) {
+	switch number := value.(type) {
+	case float64:
+		return number, true
+	case int:
+		return float64(number), true
+	case int64:
+		return float64(number), true
+	default:
+		return 0, false
+	}
+}
+
 func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, domain.Policy{Currency: "EUR", MaxPurchaseCents: 50000, ApprovalRequiredAboveCents: 20000, AutomaticPurchasesEnabled: false})
+	writeJSON(w, 200, spendingPolicy())
+}
+
+func spendingPolicy() domain.Policy {
+	return domain.Policy{Currency: "EUR", MaxPurchaseCents: 50000, ApprovalRequiredAboveCents: 20000, AutomaticPurchasesEnabled: false}
 }
 
 func (s *Server) billingPlans(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +724,7 @@ func (s *Server) createPurchase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not load product")
 		return
 	}
-	policy := domain.Policy{Currency: "EUR", MaxPurchaseCents: 50000, ApprovalRequiredAboveCents: 20000}
+	policy := spendingPolicy()
 	if !strings.EqualFold(product.Currency, policy.Currency) {
 		writeError(w, 403, "The spending policy supports EUR products only.")
 		return
@@ -948,12 +1123,12 @@ func (s *Server) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 
 func sourceLabel(live bool, engine string) string {
 	if !live {
-		return "local_fallback"
+		return "unavailable"
 	}
-	if engine == "deterministic_stub" {
-		return "python_stub"
+	if engine == "openai_compatible" {
+		return "openai_compatible"
 	}
-	return "python_llm"
+	return "python_ai"
 }
 func parseInt64(v string) int64 { n, _ := strconv.ParseInt(v, 10, 64); return n }
 func formatMoney(cents int64, currency string) string {

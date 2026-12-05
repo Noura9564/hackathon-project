@@ -50,7 +50,9 @@ paths:
               properties:
                 message: { type: string, minLength: 1 }
       responses:
-        '201': { description: Intent plus ranked catalog matches }
+        '201':
+          description: Interpreted intent, actual AI-ranked products, and final-stage guardrail results.
+        '503': { description: Python service, LLM provider, or product evaluation is unavailable }
   /intents/{id}/messages:
     post:
       summary: Refine an existing purchase intent
@@ -69,7 +71,9 @@ paths:
               properties:
                 message: { type: string }
       responses:
-        '200': { description: Updated intent and product matches }
+        '200':
+          description: Updated intent, ranked products, explanations, and final-stage guardrail results.
+        '503': { description: Python service, LLM provider, or product evaluation is unavailable }
   /intents/{id}:
     get:
       summary: Get intent and conversation

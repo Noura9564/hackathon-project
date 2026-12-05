@@ -21,6 +21,14 @@ require node
 require npm
 require curl
 
+AI_PYTHON="$ROOT/ai-service/.venv/bin/python"
+if [[ ! -x "$AI_PYTHON" ]]; then
+  python3 -m venv "$ROOT/ai-service/.venv"
+fi
+if ! "$AI_PYTHON" -c 'import pydantic; assert pydantic.__version__ == "2.14.4"' >/dev/null 2>&1; then
+  "$AI_PYTHON" -m pip install -r "$ROOT/ai-service/requirements.txt"
+fi
+
 if [[ ! -f "$ROOT/backend/.env" ]]; then
   cp "$ROOT/backend/.env.example" "$ROOT/backend/.env"
   echo "Created backend/.env from the example. Add Stripe test keys there when needed."
@@ -36,7 +44,7 @@ if [[ ! -d "$ROOT/frontend/node_modules" ]]; then
 fi
 
 (cd "$ROOT/backend" && go run ./cmd/server) & PIDS+=("$!")
-(cd "$ROOT/ai-service" && python3 app/main.py) & PIDS+=("$!")
+(cd "$ROOT/ai-service" && "$AI_PYTHON" app/main.py) & PIDS+=("$!")
 
 ready=false
 for attempt in $(seq 1 40); do

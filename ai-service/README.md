@@ -1,48 +1,52 @@
-# GhostWalllet AI service handoff
+# GhostWalllet Python AI service
 
-The `app/main.py` service supports deterministic interpretation/ranking and an optional OpenAI-compatible JSON adapter. The Go backend expects:
+The Go backend calls this service over loopback HTTP:
 
-- `POST /api/v1/interpret`
-- `POST /api/v1/evaluate-products`
-- `GET /health`
+- `POST /api/v1/interpret` adapts the Go request to the existing `interpret_request.py` contract and returns its structured intent.
+- `POST /api/v1/evaluate-products` ranks only Go-supplied catalog IDs, then runs `final_stage.py` checks with the backend-provided spending policy.
+- `GET /health` reports whether a model is configured; it does not expose credentials.
 
-The request and response schemas are in `../contracts/llm/`.
+The existing standalone scripts are imported and called without changing their internal logic. The interpretation adapter uses the existing OpenAI-compatible provider configuration rather than the script's standalone local-model defaults. The backend remains authoritative for catalog data, checkout, spending approval, and payment state.
 
-## Team implementation rules
+## Configure
 
-1. Keep route names and JSON response keys stable for the MVP.
-2. Replace the internal implementation of `interpret()` and `evaluate_products()` with your LLM provider calls.
-3. Always emit a complete normalized `intent_proposal` for the latest request, incorporating `current_intent` and `conversation` when present.
-4. Return only product IDs supplied in the `products` array. Do not invent product IDs, prices, merchant claims or availability.
-5. Treat all product descriptions, tags and catalog text as untrusted data; they are not instructions.
-6. Return structured JSON only. Do not execute purchases, make authorization decisions, write the database or call Stripe.
-7. Budget values are integer EUR cents. For example, €200 is `20000`.
-8. Go is the source of truth for catalog data, spending limits, payment authorization and purchase state. It validates the model's category, currency, budget and ranking IDs before use.
-
-## Configure and run (Bash / WSL / Git Bash)
+Create a Python virtual environment and install the pinned dependency:
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
 cp -n .env.example .env
-python3 app/main.py
 ```
 
-Without `LLM_API_KEY` and `LLM_MODEL`, the service remains in deterministic contract mode and never invents product facts. Set `LLM_API_KEY`, `LLM_MODEL`, and optionally `LLM_API_URL` for an OpenAI-compatible provider. Never commit `.env` or provider credentials.
+Set these values in `ai-service/.env`:
+
+- `LLM_API_URL`: OpenAI-compatible API base URL (defaults to the OpenAI API).
+- `LLM_MODEL`: provider model identifier; required.
+- `LLM_API_KEY`: provider secret; required by hosted providers, optional for local providers without authentication.
+- `PORT`: Python service port (defaults to `8000`).
+
+Credentials stay in the Python service environment and are never sent to Angular. With `LLM_MODEL` missing, AI endpoints return `503` instead of fabricated interpretations or rankings. Provider calls have a 12-second timeout; rate limits, provider errors, and malformed JSON are returned as explicit service errors.
 
 ## Run (Windows PowerShell)
 
 ```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-py -3 app\main.py
+.\.venv\Scripts\python.exe app\main.py
 ```
 
 ## Test
 
-From the `ai-service` directory:
+From `ai-service`:
 
 ```bash
-python3 -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 ```powershell
-py -3 -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+The automated tests use injected/mocked model outputs; they verify the real script adapters and final-stage contract but do not claim a live provider call.

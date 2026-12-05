@@ -20,6 +20,10 @@ export interface Product {
   match_reason?: string;
   pros?: string[];
   cons?: string[];
+  evaluation_checked?: boolean;
+  purchasable?: boolean;
+  requires_human_approval?: boolean;
+  guardrail_violations?: string[];
 }
 
 export interface PurchaseIntent {
@@ -80,7 +84,11 @@ export interface IntentResult {
   intent: PurchaseIntent;
   products: Product[];
   assistant_message: string;
+  recommendation_message: string;
+  evaluation_status: string;
+  rejected_products_report: Array<{ product_id: string; name: string; price_eur: number; reasons: string[] }>;
   ai_source: string;
+  ranking_source: string;
 }
 
 export interface BillingPlan {

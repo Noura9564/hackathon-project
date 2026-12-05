@@ -33,6 +33,8 @@ export class AppComponent implements OnInit {
   error = '';
   success = '';
   aiSource = '';
+  recommendationMessage = '';
+  evaluationStatus = '';
   billingPlans: BillingPlan[] = [];
   subscription: Subscription | null = null;
   billingLoading = false;
@@ -163,6 +165,8 @@ export class AppComponent implements OnInit {
     this.query = '';
     this.error = '';
     this.success = '';
+    this.recommendationMessage = '';
+    this.evaluationStatus = '';
     this.view = 'discover';
   }
 
@@ -172,6 +176,8 @@ export class AppComponent implements OnInit {
     this.busy = true;
     this.error = '';
     this.success = '';
+    this.recommendationMessage = '';
+    this.evaluationStatus = '';
     const request = this.intent
       ? this.api.refineIntent(this.intent.id, message)
       : this.api.createIntent(message);
@@ -180,9 +186,13 @@ export class AppComponent implements OnInit {
         this.intent = result.intent;
         this.products = result.products;
         this.aiSource = result.ai_source;
+        this.recommendationMessage = result.recommendation_message || result.assistant_message;
+        this.evaluationStatus = result.evaluation_status;
         this.query = '';
         this.busy = false;
-        if (result.products.length === 0) this.success = 'No products matched every hard filter. Try relaxing the budget or brand requirement.';
+        if (result.products.length === 0 && result.intent.status === 'ready_to_search') {
+          this.success = 'The live catalog returned no products for these criteria.';
+        }
       },
       error: (err: unknown) => {
         this.busy = false;
@@ -205,6 +215,10 @@ export class AppComponent implements OnInit {
   }
 
   buy(product: Product): void {
+    if (!product.evaluation_checked || !product.purchasable) {
+      this.error = 'This product has not passed the final AI and wallet checks.';
+      return;
+    }
     this.selectedProduct = null;
     this.purchaseConfirm = product;
   }

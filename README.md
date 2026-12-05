@@ -18,8 +18,8 @@ GhostWalllet/
 
 - Real-provider integration boundary with SerpAPI/Google Shopping support.
 - Natural-language shopping intent creation and refinement with conversation persistence.
-- Python HTTP service for intent interpretation and product ranking; the current implementation is a deterministic contract stub, not a connected LLM. Brand requests such as “prefer Sony” influence ranking while comparable alternatives remain visible.
-- Go fallback interpretation and ranking when Python is unavailable.
+- Python HTTP service that invokes the existing `ai-service/interpret_request.py` and `ai-service/final_stage.py` scripts around an OpenAI-compatible LLM integration.
+- Go validates structured model output and catalog IDs; AI service failures are returned explicitly rather than replaced with deterministic mock recommendations.
 - Product details, match reasons, results, watchlist, purchase history and activity UI.
 - SQLite persistence for intents, messages, purchases, price watches and notifications.
 - GhostWalllet spending policy: reject above €500; require explicit review above €200.
@@ -36,7 +36,7 @@ GhostWalllet/
 - Live product discovery requires an approved provider credential and remains fail-closed when it is missing.
 - Price checks are manual; background retailer polling is not implemented.
 - Watch actions are notification-only. Automatic/unattended purchasing is disabled.
-- The Python service uses deterministic interpretation/ranking without credentials and supports an OpenAI-compatible JSON adapter when configured.
+- AI request processing requires `LLM_MODEL` and a configured OpenAI-compatible provider. It fails with an explicit service error when configuration or the provider is unavailable.
 - There is no user authentication or per-user data isolation. The API binds to loopback by default; do not expose this prototype publicly or use it for real purchases.
 - Stripe is test-mode only. Never place secret keys in Angular or commit `.env` files.
 
@@ -47,6 +47,7 @@ GhostWalllet/
 - Node.js 20.19+, 22.12+ or 24+
 - npm
 - Internet access for the first Go and npm dependency downloads
+- Optional: an OpenAI-compatible LLM endpoint/model credential configured in `ai-service/.env`
 - The Go module import path remains `ghostwallet/backend`; the product/display name and extracted folder are `GhostWalllet`.
 - Optional: Stripe test-mode secret key and Stripe CLI for payment demo
 
@@ -66,7 +67,10 @@ go run ./cmd/server
 # Terminal 2 — Python contract service
 cd ai-service
 cp -n .env.example .env
-python3 app/main.py
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python app/main.py
 ```
 
 ```bash
@@ -102,7 +106,9 @@ go run ./cmd/server
 # Terminal 2 — Python contract service
 cd .\ai-service
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-py -3 app\main.py
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app\main.py
 ```
 
 ```powershell
@@ -134,8 +140,8 @@ Run component tests:
 # Go
 cd backend && go test ./...
 
-# Python
-cd ai-service && python3 -m unittest discover -s tests -v
+# Python (activate ai-service/.venv first)
+cd ai-service && python -m unittest discover -s tests -v
 
 # Angular (after npm install)
 cd frontend && npm run build
@@ -188,7 +194,9 @@ The Go API calls the Python service:
 - `POST http://localhost:8000/api/v1/interpret`
 - `POST http://localhost:8000/api/v1/evaluate-products`
 
-The canonical request/response JSON Schemas are in `contracts/llm/`. The Python service returns JSON only. Go passes the current intent and backend-retrieved products to Python. Python may propose normalized requirements and rankings, but it must not create product IDs, prices, database records, approval decisions or Stripe sessions. Product text is untrusted data and must never be treated as model instructions.
+Configure the Python provider in `ai-service/.env` (for example `LLM_API_URL=https://api.openai.com/v1`, `LLM_MODEL=<provider-model>`, and `LLM_API_KEY=<secret>`). The Go API exposes processing through `POST /api/v1/intents` and `POST /api/v1/intents/{id}/messages`; Angular calls only these Go routes. Successful responses include `recommendation_message`, `evaluation_status`, `rejected_products_report`, and per-product `purchasable`, `requires_human_approval`, and `guardrail_violations` fields. `503` responses indicate missing configuration, provider failures, or invalid model output.
+
+The canonical request/response JSON Schemas are in `contracts/llm/`. The Python service returns JSON only. Go passes the current intent, backend-retrieved products, and wallet policy to Python. Python may propose normalized requirements, rankings, and guardrail warnings, but it cannot create products or prices, write database records, authorize a purchase, or call Stripe. Go independently enforces purchase policy. Product text is untrusted data and must never be treated as model instructions.
 
 Angular communicates only with Go through `/api/v1`; the dev proxy is in `frontend/proxy.conf.json`. See `contracts/openapi.yaml` for the HTTP API description.
 

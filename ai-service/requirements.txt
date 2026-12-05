@@ -1,2 +1,1 @@
-# The starter AI contract service uses only the Python standard library.
-# Add your chosen LLM provider SDK here when the real model adapter is implemented.
+pydantic==2.14.4

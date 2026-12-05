@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Product struct {
 	ID           string            `json:"id"`
@@ -23,18 +26,19 @@ type Product struct {
 }
 
 type Intent struct {
-	ID               string    `json:"id"`
-	OriginalMessage  string    `json:"original_message"`
-	Category         string    `json:"category"`
-	Keywords         []string  `json:"keywords"`
-	Requirements     []string  `json:"requirements"`
-	Brand            string    `json:"brand,omitempty"`
-	MaxPriceCents    int64     `json:"max_price_cents,omitempty"`
-	Currency         string    `json:"currency"`
-	Status           string    `json:"status"`
-	AssistantMessage string    `json:"assistant_message,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ID               string          `json:"id"`
+	OriginalMessage  string          `json:"original_message"`
+	Category         string          `json:"category"`
+	Keywords         []string        `json:"keywords"`
+	Requirements     []string        `json:"requirements"`
+	Brand            string          `json:"brand,omitempty"`
+	MaxPriceCents    int64           `json:"max_price_cents,omitempty"`
+	Currency         string          `json:"currency"`
+	Status           string          `json:"status"`
+	AssistantMessage string          `json:"assistant_message,omitempty"`
+	AIIntent         json.RawMessage `json:"ai_intent,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 type IntentMessage struct {
@@ -119,16 +123,20 @@ type IntentProposal struct {
 }
 
 type InterpretResponse struct {
-	Engine           string         `json:"engine"`
-	Status           string         `json:"status"`
-	IntentProposal   IntentProposal `json:"intent_proposal"`
-	AssistantMessage string         `json:"assistant_message"`
+	Engine           string          `json:"engine"`
+	Status           string          `json:"status"`
+	IntentProposal   IntentProposal  `json:"intent_proposal"`
+	AIIntent         json.RawMessage `json:"ai_intent"`
+	AssistantMessage string          `json:"assistant_message"`
 }
 
 type Recommendation struct {
-	ProductID string   `json:"product_id"`
-	Score     int      `json:"score"`
-	Reason    string   `json:"reason"`
-	Pros      []string `json:"pros"`
-	Cons      []string `json:"cons"`
+	ProductID             string   `json:"product_id"`
+	Score                 int      `json:"score"`
+	Reason                string   `json:"reason"`
+	Pros                  []string `json:"pros"`
+	Cons                  []string `json:"cons"`
+	Purchasable           bool     `json:"purchasable"`
+	RequiresHumanApproval bool     `json:"requires_human_approval"`
+	GuardrailViolations   []string `json:"guardrail_violations"`
 }

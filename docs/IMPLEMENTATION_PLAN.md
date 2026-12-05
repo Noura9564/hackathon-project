@@ -42,7 +42,7 @@ Test requirements:
 
 ## P1 - Real AI and product discovery
 
-**Status:** Blocked by provider and model credentials
+**Status:** Adapter implemented; live verification still requires provider credentials
 
 Tasks:
 
@@ -50,8 +50,9 @@ Tasks:
 - Configure SerpAPI or another approved provider in Go.
 - Normalize and validate every provider result.
 - Add provider freshness/source/provenance fields.
-- Configure a hosted OpenAI-compatible model.
-- Keep fallback deterministic but never fabricate product facts.
+- Configure the OpenAI-compatible model through the Python service environment.
+- Invoke the existing interpretation and final-stage scripts through the Python HTTP adapter.
+- Return explicit errors when AI configuration or provider calls fail; do not generate fallback model responses.
 - Remove all runtime demo catalog behavior.
 
 Dependencies: P0 and external credential/terms decisions.
@@ -61,7 +62,7 @@ Acceptance:
 - No normal execution path returns seeded product facts.
 - Missing provider credentials return 503-style explicit configuration errors.
 - Every product has ID, price, currency, merchant/source, link, availability, and fetched timestamp.
-- Model output may only rank supplied IDs.
+- Model output may only rank supplied IDs, and final-stage checks validate recommendations against backend-provided intent and policy.
 - Brand preference remains soft and never removes alternatives.
 
 Relevant files:

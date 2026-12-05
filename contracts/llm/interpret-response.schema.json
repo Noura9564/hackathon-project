@@ -3,7 +3,7 @@
   "$id": "https://ghostwalllet.local/contracts/llm/interpret-response.schema.json",
   "title": "GhostWalllet LLM interpret response",
   "type": "object",
-  "required": ["status", "intent_proposal", "assistant_message"],
+  "required": ["status", "intent_proposal", "ai_intent", "assistant_message"],
   "properties": {
     "engine": {"type": "string"},
     "status": {"enum": ["ready_to_search", "needs_clarification", "ready_to_monitor", "no_action"]},
@@ -22,6 +22,7 @@
     "search_plan": {"type": ["object", "null"]},
     "monitoring_plan": {"type": ["object", "null"]},
     "clarification": {"type": ["object", "null"]},
+    "ai_intent": {"type": "object"},
     "assistant_message": {"type": "string", "maxLength": 2000}
   }
 }

@@ -59,7 +59,8 @@ func (s *Store) migrate() error {
 			id TEXT PRIMARY KEY, original_message TEXT NOT NULL, category TEXT NOT NULL,
 			keywords_json TEXT NOT NULL, requirements_json TEXT NOT NULL, brand TEXT NOT NULL,
 			max_price_cents INTEGER NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL,
-			assistant_message TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+			assistant_message TEXT NOT NULL, ai_intent_json TEXT NOT NULL DEFAULT '{}',
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS intent_messages (
 			id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, role TEXT NOT NULL,
@@ -120,6 +121,7 @@ func (s *Store) migrate() error {
 		`ALTER TABLE products ADD COLUMN fetched_at TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE purchases ADD COLUMN fee_cents INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE purchases ADD COLUMN fee_currency TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE intents ADD COLUMN ai_intent_json TEXT NOT NULL DEFAULT '{}'`,
 	}
 	for _, stmt := range alterations {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -206,21 +208,29 @@ func (s *Store) GetProduct(id string) (domain.Product, error) {
 func (s *Store) SaveIntent(v domain.Intent) error {
 	keywords, _ := json.Marshal(v.Keywords)
 	requirements, _ := json.Marshal(v.Requirements)
-	_, err := s.db.Exec(`INSERT INTO intents(id,original_message,category,keywords_json,requirements_json,brand,max_price_cents,currency,status,assistant_message,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET original_message=excluded.original_message,category=excluded.category,keywords_json=excluded.keywords_json,requirements_json=excluded.requirements_json,brand=excluded.brand,max_price_cents=excluded.max_price_cents,currency=excluded.currency,status=excluded.status,assistant_message=excluded.assistant_message,updated_at=excluded.updated_at`,
-		v.ID, v.OriginalMessage, v.Category, string(keywords), string(requirements), v.Brand, v.MaxPriceCents, v.Currency, v.Status, v.AssistantMessage, stamp(v.CreatedAt), stamp(v.UpdatedAt))
+	aiIntent := v.AIIntent
+	if len(aiIntent) == 0 {
+		aiIntent = json.RawMessage(`{}`)
+	}
+	if !json.Valid(aiIntent) {
+		return fmt.Errorf("invalid AI intent JSON")
+	}
+	_, err := s.db.Exec(`INSERT INTO intents(id,original_message,category,keywords_json,requirements_json,brand,max_price_cents,currency,status,assistant_message,ai_intent_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET original_message=excluded.original_message,category=excluded.category,keywords_json=excluded.keywords_json,requirements_json=excluded.requirements_json,brand=excluded.brand,max_price_cents=excluded.max_price_cents,currency=excluded.currency,status=excluded.status,assistant_message=excluded.assistant_message,ai_intent_json=excluded.ai_intent_json,updated_at=excluded.updated_at`,
+		v.ID, v.OriginalMessage, v.Category, string(keywords), string(requirements), v.Brand, v.MaxPriceCents, v.Currency, v.Status, v.AssistantMessage, string(aiIntent), stamp(v.CreatedAt), stamp(v.UpdatedAt))
 	return err
 }
 
 func (s *Store) GetIntent(id string) (domain.Intent, error) {
 	var v domain.Intent
-	var keywords, requirements, created, updated string
-	err := s.db.QueryRow(`SELECT id,original_message,category,keywords_json,requirements_json,brand,max_price_cents,currency,status,assistant_message,created_at,updated_at FROM intents WHERE id=?`, id).Scan(&v.ID, &v.OriginalMessage, &v.Category, &keywords, &requirements, &v.Brand, &v.MaxPriceCents, &v.Currency, &v.Status, &v.AssistantMessage, &created, &updated)
+	var keywords, requirements, aiIntent, created, updated string
+	err := s.db.QueryRow(`SELECT id,original_message,category,keywords_json,requirements_json,brand,max_price_cents,currency,status,assistant_message,ai_intent_json,created_at,updated_at FROM intents WHERE id=?`, id).Scan(&v.ID, &v.OriginalMessage, &v.Category, &keywords, &requirements, &v.Brand, &v.MaxPriceCents, &v.Currency, &v.Status, &v.AssistantMessage, &aiIntent, &created, &updated)
 	if err != nil {
 		return v, err
 	}
 	_ = json.Unmarshal([]byte(keywords), &v.Keywords)
 	_ = json.Unmarshal([]byte(requirements), &v.Requirements)
+	v.AIIntent = json.RawMessage(aiIntent)
 	v.CreatedAt = parseStamp(created)
 	v.UpdatedAt = parseStamp(updated)
 	return v, nil

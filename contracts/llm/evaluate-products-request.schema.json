@@ -3,12 +3,22 @@
   "$id": "https://ghostwalllet.local/contracts/llm/evaluate-products-request.schema.json",
   "title": "GhostWalllet LLM product evaluation request",
   "type": "object",
-  "required": ["contract_version", "operation", "request_id", "intent", "products"],
+  "required": ["contract_version", "operation", "request_id", "intent", "products", "policy"],
   "properties": {
     "contract_version": {"const": "1.0"},
     "operation": {"const": "evaluate_products"},
     "request_id": {"type": "string"},
     "intent": {"type": "object"},
-    "products": {"type": "array", "items": {"type": "object", "required": ["id", "price_cents", "currency"]}}
+    "products": {"type": "array", "items": {"type": "object", "required": ["id", "price_cents", "currency"]}},
+    "policy": {
+      "type": "object",
+      "required": ["currency", "max_purchase_cents", "approval_required_above_cents", "automatic_purchases_enabled"],
+      "properties": {
+        "currency": {"const": "EUR"},
+        "max_purchase_cents": {"type": "integer", "minimum": 1},
+        "approval_required_above_cents": {"type": "integer", "minimum": 0},
+        "automatic_purchases_enabled": {"const": false}
+      }
+    }
   }
 }
